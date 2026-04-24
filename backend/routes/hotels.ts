@@ -19,26 +19,25 @@ const storage = multer.diskStorage({
   },
   filename: (req, file, cb) => {
     const uniqueSuffix = Date.now() + '-' + Math.round(Math.random() * 1e9);
-    cb(null, uniqueSuffix + path.extname(file.originalname));
+    const ext = path.extname(file.originalname).toLowerCase();
+    cb(null, uniqueSuffix + ext);
   }
 });
 
 const upload = multer({ 
   storage: storage,
-  limits: { fileSize: 5 * 1024 * 1024 }, // 5MB limit
-  fileFilter: (req, file, cb) => {
-    const allowedTypes = ['image/jpeg', 'image/png', 'image/webp'];
-    if (allowedTypes.includes(file.mimetype)) {
-      cb(null, true);
-    } else {
-      cb(new Error('Format invalide. Seuls JPEG, PNG et WEBP sont acceptés.'));
-    }
+  limits: { 
+    fileSize: 20 * 1024 * 1024, // 20MB
+    fieldSize: 10 * 1024 * 1024, // 10MB for text fields
   }
 });
 
+// Helper for error handling with Multer
+const anyUpload = upload.any();
+
 router.get('/', async (req, res) => {
   try {
-    const { city, minPrice, maxPrice, checkin, checkout } = req.query;
+    const { city, minPrice, maxPrice, checkin, checkout, roomType } = req.query;
     
     let query = `
       SELECT h.id, h.nom, h.adresse, h.latitude, h.longitude, h.image, h.description, h.stars, h.gerant_id, h.images, h.created_at, h.updated_at,
@@ -47,7 +46,7 @@ router.get('/', async (req, res) => {
              (SELECT AVG(a.note) FROM avis a JOIN chambres c2 ON a.chambre_id = c2.id WHERE c2.hotel_id = h.id) as avg_rating,
              (SELECT COUNT(*) FROM avis a JOIN chambres c2 ON a.chambre_id = c2.id WHERE c2.hotel_id = h.id) as total_reviews
       FROM hotels h
-      LEFT JOIN chambres c ON h.id = c.hotel_id
+      INNER JOIN chambres c ON h.id = c.hotel_id
       WHERE 1=1
     `;
     const params: any[] = [];
@@ -55,6 +54,11 @@ router.get('/', async (req, res) => {
     if (city) {
       query += ` AND h.adresse LIKE ?`;
       params.push(`%${city}%`);
+    }
+
+    if (roomType) {
+      query += ` AND c.type = ?`;
+      params.push(roomType);
     }
 
     // Availability Filter
@@ -67,8 +71,12 @@ router.get('/', async (req, res) => {
             (date_arrivee < ? AND date_depart > ?)
           )
         )
+        AND c.statut = 'libre'
       `;
       params.push(checkout, checkin);
+    } else {
+      // If no dates provided, still only show rooms that are technically 'libre'
+      query += ` AND c.statut = 'libre'`;
     }
 
     query += ` GROUP BY h.id, h.nom, h.adresse, h.latitude, h.longitude, h.image, h.description, h.stars, h.gerant_id, h.images, h.created_at, h.updated_at`;
@@ -122,13 +130,13 @@ router.get('/:id', async (req, res) => {
     hotel.images = hotel.images ? JSON.parse(hotel.images) : [];
     res.json(hotel);
   } catch (err: any) {
-    res.status(500).json({ message: 'Erreur', error: err.message });
+    res.status(500).json({ message: 'Erreur lors de la récupération du détail de l\'hôtel', error: err.message });
   }
 });
 
 router.get('/:id/rooms', async (req, res) => {
   try {
-    const { checkin, checkout } = req.query;
+    const { checkin, checkout, all } = req.query;
     
     let query = 'SELECT * FROM chambres WHERE hotel_id = ?';
     let params: any[] = [req.params.id];
@@ -138,6 +146,7 @@ router.get('/:id/rooms', async (req, res) => {
       query = `
         SELECT * FROM chambres 
         WHERE hotel_id = ? 
+        AND statut = 'libre'
         AND id NOT IN (
           SELECT chambre_id FROM reservations 
           WHERE statut != 'annulee'
@@ -147,42 +156,94 @@ router.get('/:id/rooms', async (req, res) => {
         )
       `;
       params = [req.params.id, checkout, checkin];
+    } else if (all !== 'true') {
+      // By default for public listings, only show libre
+      // But we'll let the manager pass all=true
+      query += " AND statut = 'libre'";
     }
 
     const [rows]: any = await pool.execute(query, params);
-    const rooms = rows.map((r: any) => ({ ...r, id: String(r.id), hotel_id: String(r.hotel_id) }));
+    const rooms = rows.map((r: any) => ({ 
+      ...r, 
+      id: String(r.id), 
+      hotel_id: String(r.hotel_id),
+      images: r.images ? JSON.parse(r.images) : []
+    }));
     res.json(rooms);
   } catch (err: any) {
-    res.status(500).json({ message: 'Erreur', error: err.message });
+    res.status(500).json({ message: 'Erreur lors de la récupération des chambres', error: err.message });
   }
 });
 
-router.post('/:id/rooms', upload.single('image'), async (req, res) => {
+router.post('/:id/rooms', anyUpload, async (req, res) => {
   try {
+    console.log(`POST /api/hotels/${req.params.id}/rooms - Body fields:`, Object.keys(req.body));
     const { numero, type, prix, capacite, description, statut } = req.body;
-    const imagePath = req.file ? `/uploads/${req.file.filename}` : null;
+    const files = req.files as Express.Multer.File[];
+    if (files) console.log('Files received:', files.map(f => `${f.fieldname}: ${f.filename}`));
+    
+    // Use the files received from the field 'room_photos'
+    const imagePaths = files ? files.filter(f => f.fieldname === 'room_photos').map(f => `/uploads/${f.filename}`) : [];
+    
+    const mainImage = imagePaths.length > 0 ? imagePaths[0] : null;
+    const secondaryImages = imagePaths.length > 1 ? JSON.stringify(imagePaths.slice(1)) : null;
+
+    // Check for duplicate room number in this hotel
+    const [existing]: any = await pool.execute('SELECT id FROM chambres WHERE hotel_id = ? AND numero = ?', [req.params.id, numero]);
+    if (existing && existing.length > 0) {
+      return res.status(400).json({ message: `Une chambre avec le numéro ${numero} existe déjà dans cet hôtel.` });
+    }
+
     const [result] = await pool.execute(
-      'INSERT INTO chambres (hotel_id, numero, type, prix, capacite, description, statut, image) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
-      [req.params.id, numero, type, prix, capacite, description, statut || 'libre', imagePath]
+      'INSERT INTO chambres (hotel_id, numero, type, prix, capacite, description, statut, image, images, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NOW(), NOW())',
+      [req.params.id, numero, type, prix, capacite, description, statut || 'libre', mainImage, secondaryImages]
     );
     res.status(201).json({ id: String((result as any).insertId) });
   } catch (err: any) {
-    res.status(500).json({ message: 'Erreur lors de l\'ajout de la chambre', error: err.message });
+    console.error('Error adding room:', err);
+    res.status(500).json({ 
+      message: 'Erreur lors de l\'ajout de la chambre', 
+      error: err.message,
+      detail: process.env.NODE_ENV === 'development' ? err.stack : undefined
+    });
   }
 });
 
-router.put('/rooms/:roomId', upload.single('image'), async (req, res) => {
+router.put('/rooms/:roomId', anyUpload, async (req, res) => {
   try {
-    const { numero, type, prix, capacite, description, statut } = req.body;
-    const imagePath = req.file ? `/uploads/${req.file.filename}` : null;
+    console.log(`PUT /api/hotels/rooms/${req.params.roomId} - Body fields:`, Object.keys(req.body));
+    const { numero, type, prix, capacite, description, statut, existingMainImage, existingImages } = req.body;
+    const files = req.files as Express.Multer.File[];
+    if (files) console.log('Files received:', files.map(f => `${f.fieldname}: ${f.filename}`));
     
-    let query = 'UPDATE chambres SET numero = ?, type = ?, prix = ?, capacite = ?, description = ?, statut = ?';
-    let params = [numero, type, prix, capacite, description, statut];
+    // Use files from 'room_photos'
+    const newImagePaths = files ? files.filter(f => f.fieldname === 'room_photos').map(f => `/uploads/${f.filename}`) : [];
     
-    if (imagePath) {
-      query += ', image = ?';
-      params.push(imagePath);
+    let currentSecondaryImages = [];
+    try {
+      currentSecondaryImages = existingImages ? JSON.parse(existingImages) : [];
+    } catch (e) {
+      currentSecondaryImages = [];
     }
+
+    let query = 'UPDATE chambres SET numero = ?, type = ?, prix = ?, capacite = ?, description = ?, statut = ?';
+    let params: any[] = [numero, type, prix, capacite, description, statut];
+    
+    // Logic for Main Image
+    let finalMainImage = existingMainImage || null;
+    if (!finalMainImage && newImagePaths.length > 0) {
+      finalMainImage = newImagePaths.shift();
+    }
+    
+    if (finalMainImage !== undefined) {
+      query += ', image = ?';
+      params.push(finalMainImage);
+    }
+
+    // Logic for Secondary Images
+    const finalSecondaryImages = [...currentSecondaryImages, ...newImagePaths];
+    query += ', images = ?';
+    params.push(JSON.stringify(finalSecondaryImages));
     
     query += ' WHERE id = ?';
     params.push(req.params.roomId);
@@ -203,11 +264,27 @@ router.delete('/rooms/:roomId', async (req, res) => {
   }
 });
 
-router.post('/', upload.array('images', 5), async (req, res) => {
+router.post('/', anyUpload, async (req, res) => {
   try {
     const { nom, adresse, latitude, longitude, description, gerant_id, stars } = req.body;
+    
+    // Explicitly check required fields
+    if (!nom || !adresse || !gerant_id) {
+      return res.status(400).json({ message: 'Nom, adresse et gérant_id sont requis' });
+    }
+
+    // --- Verification Check ---
+    const [userRows]: any = await pool.execute('SELECT verification_status FROM users WHERE id = ?', [gerant_id]);
+    if (userRows.length === 0 || userRows[0].verification_status !== 'verified') {
+      return res.status(403).json({ 
+        message: 'Votre compte n\'est pas encore validé par l\'administrateur. Vous ne pouvez pas encore publier d\'hôtel.' 
+      });
+    }
+
     const files = req.files as Express.Multer.File[];
-    const imagePaths = files ? files.map(f => `/uploads/${f.filename}`) : [];
+    console.log('Hotel creation files:', files?.map(f => f.fieldname));
+    
+    const imagePaths = files ? files.filter(f => f.fieldname === 'room_photos').map(f => `/uploads/${f.filename}`) : [];
     
     // Main image is the first one, or null
     const mainImage = imagePaths.length > 0 ? imagePaths[0] : null;
@@ -215,17 +292,31 @@ router.post('/', upload.array('images', 5), async (req, res) => {
 
     const [result] = await pool.execute(
       'INSERT INTO hotels (nom, adresse, latitude, longitude, description, stars, gerant_id, image, images, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NOW())',
-      [nom, adresse, latitude, longitude, description, stars || 3, gerant_id, mainImage, JSON.stringify(secondaryImages)]
+      [
+        nom, 
+        adresse, 
+        parseFloat(latitude) || 6.365, 
+        parseFloat(longitude) || 2.418, 
+        description || '', 
+        parseInt(stars) || 3, 
+        gerant_id, 
+        mainImage, 
+        JSON.stringify(secondaryImages)
+      ]
     );
     res.status(201).json({ id: String((result as any).insertId) });
   } catch (err: any) {
-    res.status(500).json({ message: 'Erreur', error: err.message });
+    console.error('SERVER ERROR (POST /hotels):', err);
+    res.status(500).json({ 
+      message: `Erreur lors de la création de l'hôtel : ${err.message}`, 
+      error: err.message 
+    });
   }
 });
 
-router.put('/:id', upload.array('images', 5), async (req, res) => {
+router.put('/:id', anyUpload, async (req, res) => {
   try {
-    const { nom, adresse, latitude, longitude, description, stars, existingImages } = req.body;
+    const { nom, adresse, latitude, longitude, description, stars, existingMainImage, existingImages } = req.body;
     const files = req.files as Express.Multer.File[];
     
     let currentSecondaryImages = [];
@@ -235,30 +326,26 @@ router.put('/:id', upload.array('images', 5), async (req, res) => {
       currentSecondaryImages = [];
     }
 
-    const newImagePaths = files ? files.map(f => `/uploads/${f.filename}`) : [];
-    
-    // If new images are uploaded, they are added to the list
-    // This is a simple implementation. In a real app we might want to distinguish main vs others.
-    // For now, let's say the first new image becomes the main image IF no main image exists, 
-    // or we just update the fields.
+    const newImagePaths = files ? files.filter(f => f.fieldname === 'room_photos').map(f => `/uploads/${f.filename}`) : [];
     
     let query = 'UPDATE hotels SET nom = ?, adresse = ?, latitude = ?, longitude = ?, description = ?, stars = ?';
     let params: any[] = [nom, adresse, latitude, longitude, description, stars];
     
-    if (newImagePaths.length > 0) {
-      // Set the first new image as the main image
-      query += ', image = ?';
-      params.push(newImagePaths[0]);
-      
-      // The rest are secondary
-      const updatedSecondary = [...currentSecondaryImages, ...newImagePaths.slice(1)];
-      query += ', images = ?';
-      params.push(JSON.stringify(updatedSecondary));
-    } else if (existingImages) {
-      // Just update secondary images if list changed (e.g. deletion, though not implemented yet)
-      query += ', images = ?';
-      params.push(existingImages);
+    // Logic for Main Image
+    let finalMainImage = existingMainImage || null;
+    if (!finalMainImage && newImagePaths.length > 0) {
+      finalMainImage = newImagePaths.shift(); // Take the first new image as main if no existing one is kept
     }
+    
+    if (finalMainImage !== undefined) {
+      query += ', image = ?';
+      params.push(finalMainImage);
+    }
+
+    // Logic for Secondary Images (Gallery)
+    const finalSecondaryImages = [...currentSecondaryImages, ...newImagePaths];
+    query += ', images = ?';
+    params.push(JSON.stringify(finalSecondaryImages));
     
     query += ' WHERE id = ?';
     params.push(req.params.id);
@@ -268,6 +355,23 @@ router.put('/:id', upload.array('images', 5), async (req, res) => {
   } catch (err: any) {
     res.status(500).json({ message: 'Erreur lors de la modification', error: err.message });
   }
+});
+
+// Multer error handler for this router
+router.use((err: any, req: express.Request, res: express.Response, next: express.NextFunction) => {
+  if (err instanceof multer.MulterError) {
+    console.error('MULTER ERROR:', err);
+    return res.status(400).json({ 
+      message: `Erreur de fichier : ${err.message} (Champ: ${err.field || 'inconnu'})`,
+      field: err.field,
+      code: err.code
+    });
+  }
+  if (err) {
+    console.error('ROUTER ERROR:', err);
+    return res.status(400).json({ message: err.message });
+  }
+  next();
 });
 
 export default router;

@@ -19,5 +19,19 @@
   body {
     @apply bg-bg-base text-text-main font-sans;
   }
+
+  /* Custom Modern Scrollbar */
+  ::-webkit-scrollbar {
+    width: 6px;
+    height: 6px;
+  }
+  
+  ::-webkit-scrollbar-track {
+    @apply bg-transparent;
+  }
+  
+  ::-webkit-scrollbar-thumb {
+    @apply bg-text-muted/20 rounded-full hover:bg-text-muted/40 transition-colors;
+  }
 }
 

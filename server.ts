@@ -1,20 +1,23 @@
 import express from 'express';
+import dotenv from 'dotenv';
+dotenv.config();
+
 import { createServer as createViteServer } from 'vite';
 import cors from 'cors';
 import cookieParser from 'cookie-parser';
 import path from 'path';
+import fs from 'fs';
 import { fileURLToPath } from 'url';
-import dotenv from 'dotenv';
 
 // Import split routes
 import authRoutes from './backend/routes/auth.js';
 import hotelRoutes from './backend/routes/hotels.js';
 import reservationRoutes from './backend/routes/reservations.js';
 import reviewRoutes from './backend/routes/reviews.js';
+import paymentRoutes from './backend/routes/payment.js';
 import pool from './backend/db.js';
 import { initDatabase } from './backend/initDb.js';
-
-dotenv.config();
+import { emailService } from './backend/services/emailService.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PORT = 3000;
@@ -32,11 +35,43 @@ async function startServer() {
   // Initialize Database
   await initDatabase();
 
+  // Logging middleware for debugging API calls
+  app.use('/api', (req, res, next) => {
+    const originalJson = res.json;
+    res.json = function(data) {
+      if (res.statusCode === 401 || res.statusCode === 404) {
+        console.warn(`[DEBUG API] ${req.method} ${req.url} returned ${res.statusCode}:`, data);
+      }
+      return originalJson.call(this, data);
+    };
+    console.log(`[API] ${req.method} ${req.url}`);
+    next();
+  });
+
   // --- API ROUTES ---
+  app.get('/api/ping', (req, res) => {
+    res.json({ message: 'pong', time: new Date().toISOString() });
+  });
+
+  if (!paymentRoutes) {
+    console.error('FATAL: paymentRoutes is undefined! Check imports.');
+  } else {
+    console.log('paymentRoutes successfully loaded.');
+  }
+
+  app.use('/api/pay', paymentRoutes);
   app.use('/api/auth', authRoutes);
   app.use('/api/hotels', hotelRoutes);
   app.use('/api/reservations', reservationRoutes);
   app.use('/api/reviews', reviewRoutes);
+
+  app.get('/api/debug-routes', (req, res) => {
+    res.json({ 
+      version: '1.4.0',
+      message: 'Server is alive', 
+      routes: ['auth', 'hotels', 'reservations', 'reviews', 'pay'] 
+    });
+  });
 
   // Special manager routes (can move later too)
   app.get('/api/manager/:id/stats', async (req, res) => {
@@ -60,7 +95,7 @@ async function startServer() {
         revenue: resRows[0].revenue || 0
       });
     } catch (err: any) {
-      res.status(500).json({ message: 'Erreur stats gérant', error: err.message });
+      res.status(500).json({ message: 'Erreur lors de la récupération des statistiques gérant', error: err.message });
     }
   });
 
@@ -69,6 +104,7 @@ async function startServer() {
       const [rows]: any = await pool.execute(`
         SELECT h.*, 
                (SELECT COUNT(*) FROM chambres c WHERE c.hotel_id = h.id) as total_rooms,
+               (SELECT MIN(c3.prix) FROM chambres c3 WHERE c3.hotel_id = h.id) as min_price,
                (SELECT AVG(a.note) FROM avis a JOIN chambres c2 ON a.chambre_id = c2.id WHERE c2.hotel_id = h.id) as avg_rating
         FROM hotels h 
         WHERE h.gerant_id = ?
@@ -78,11 +114,12 @@ async function startServer() {
         id: String(h.id), 
         gerant_id: String(h.gerant_id),
         total_rooms: Number(h.total_rooms || 0),
+        min_price: h.min_price ? Number(h.min_price) : null,
         avg_rating: h.avg_rating ? Number(h.avg_rating) : null
       }));
       res.json(hotels);
     } catch (err: any) {
-      res.status(500).json({ message: 'Erreur', error: err.message });
+      res.status(500).json({ message: 'Erreur lors de la récupération des hôtels du gérant', error: err.message });
     }
   });
 
@@ -116,9 +153,14 @@ async function startServer() {
 
   app.get('/api/admin/monthly-stats', async (req, res) => {
     try {
+      const isMySQL = (pool as any).type === 'mysql';
+      const monthFunc = isMySQL 
+        ? "DATE_FORMAT(r.date_arrivee, '%Y-%m')" 
+        : "strftime('%Y-%m', r.date_arrivee)";
+
       const [rows]: any = await pool.execute(`
         SELECT 
-          strftime('%Y-%m', r.date_arrivee) as month,
+          ${monthFunc} as month,
           COUNT(*) as bookings,
           SUM(c.prix * DATEDIFF(r.date_depart, r.date_arrivee)) as revenue
         FROM reservations r
@@ -149,11 +191,11 @@ async function startServer() {
 
   app.get('/api/admin/users', async (req, res) => {
     try {
-      const [rows]: any = await pool.execute('SELECT id, nom, prenom, email, role, phone FROM users');
+      const [rows]: any = await pool.execute('SELECT id, nom, prenom, email, role, phone, ifu, kyc_doc, kyc_doc_recto, kyc_doc_verso, verification_status FROM users');
       const users = rows.map((u: any) => ({ ...u, id: String(u.id) }));
       res.json(users);
     } catch (err: any) {
-      res.status(500).json({ message: 'Erreur', error: err.message });
+      res.status(500).json({ message: 'Erreur lors de la récupération des utilisateurs', error: err.message });
     }
   });
 
@@ -164,6 +206,36 @@ async function startServer() {
       res.json({ message: 'Rôle mis à jour' });
     } catch (err: any) {
       res.status(500).json({ message: 'Erreur', error: err.message });
+    }
+  });
+
+  app.put('/api/admin/users/:id/verify', async (req, res) => {
+    try {
+      const { status } = req.body;
+      
+      // Fetch user info first
+      const [userRows]: any = await pool.execute('SELECT email, prenom, nom FROM users WHERE id = ?', [req.params.id]);
+      
+      if (userRows.length === 0) {
+        return res.status(404).json({ message: 'Utilisateur non trouvé' });
+      }
+
+      await pool.execute('UPDATE users SET verification_status = ? WHERE id = ?', [status, req.params.id]);
+      
+      // Send notification email
+      const user = userRows[0];
+      const fullName = `${user.prenom} ${user.nom}`;
+      
+      if (status === 'verified') {
+        await emailService.sendPartnerApproval(user.email, fullName);
+      } else if (status === 'rejected') {
+        await emailService.sendPartnerRejection(user.email, fullName);
+      }
+
+      res.json({ message: 'Statut de vérification mis à jour et mail envoyé' });
+    } catch (err: any) {
+      console.error('Verification error:', err);
+      res.status(500).json({ message: 'Erreur lors de la vérification', error: err.message });
     }
   });
 
@@ -196,11 +268,6 @@ async function startServer() {
 
   // --- ERROR HANDLING & 404 FOR API ---
   
-  // Custom API 404 handler (must be placed AFTER all API routes but BEFORE Vite)
-  app.use('/api', (req, res) => {
-    res.status(404).json({ message: `Route API non trouvée : ${req.method} ${req.originalUrl}` });
-  });
-
   // Global Error Handler for API
   app.use((err: any, req: express.Request, res: express.Response, next: express.NextFunction) => {
     console.error('SERVER ERROR:', err);
@@ -212,23 +279,17 @@ async function startServer() {
     });
   });
 
-  // Vite middleware setup
-  if (process.env.NODE_ENV !== 'production') {
-    const vite = await createViteServer({
-      server: { middlewareMode: true },
-      appType: 'spa',
-    });
-    app.use(vite.middlewares);
-  } else {
-    const distPath = path.join(process.cwd(), 'dist');
-    app.use(express.static(distPath));
-    app.get('*', (req, res) => {
-      res.sendFile(path.join(distPath, 'index.html'));
-    });
-  }
+  // --- SPA & VITE MIDDLEWARE ---
+  // In the AI Studio environment, using the Vite middleware is the most reliable way 
+  // to ensure the application is reachable via the Shared App URL.
+  const vite = await createViteServer({
+    server: { middlewareMode: true },
+    appType: 'spa',
+  });
+  app.use(vite.middlewares);
 
   app.listen(PORT, '0.0.0.0', () => {
-    console.log(`🚀 Serveur actif sur http://localhost:${PORT}`);
+    console.log(`🚀 Serveur HôteEase prêt sur le port ${PORT}`);
   });
 }
 

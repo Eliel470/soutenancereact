@@ -105,6 +105,32 @@ router.put('/:id/status', async (req, res) => {
   try {
     const { status } = req.body;
     await pool.execute('UPDATE reservations SET statut = ? WHERE id = ?', [status, req.params.id]);
+
+    // Send notification email
+    try {
+      const [rows]: any = await pool.execute(`
+        SELECT r.*, h.nom as hotel_nom, u.email as client_email, u.nom as client_nom, u.prenom as client_prenom
+        FROM reservations r
+        JOIN chambres c ON r.chambre_id = c.id
+        JOIN hotels h ON c.hotel_id = h.id
+        JOIN users u ON r.user_id = u.id
+        WHERE r.id = ?
+      `, [req.params.id]);
+
+      if (rows.length > 0) {
+        const r = rows[0];
+        const { emailService } = await import('../services/emailService.js');
+        await emailService.sendStatusUpdateEmail(
+          r.client_email,
+          `${r.client_prenom} ${r.client_nom}`,
+          r.hotel_nom,
+          status
+        );
+      }
+    } catch (emailErr) {
+      console.error('Failed to send status update email:', emailErr);
+    }
+
     res.json({ message: 'Statut mis à jour' });
   } catch (err: any) {
     res.status(500).json({ message: 'Erreur', error: err.message });

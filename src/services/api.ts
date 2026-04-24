@@ -1,6 +1,6 @@
 const API_URL = '/api';
 
-async function handleResponse(response: Response) {
+async function handleResponse(response: Response, endpoint: string) {
   if (!response.ok) {
     const text = await response.text();
     let errorMessage = 'Something went wrong';
@@ -10,7 +10,7 @@ async function handleResponse(response: Response) {
     } catch (e) {
       // Not JSON, likely HTML error page
       console.error('Non-JSON error response:', text);
-      errorMessage = `Error ${response.status}: ${response.statusText}`;
+      errorMessage = `Error ${response.status} (${endpoint}): ${response.statusText}`;
     }
     throw new Error(errorMessage);
   }
@@ -20,21 +20,21 @@ async function handleResponse(response: Response) {
 export const api = {
   async get(endpoint: string) {
     const token = localStorage.getItem('token');
+    const headers: Record<string, string> = {};
+    if (token) headers['Authorization'] = `Bearer ${token}`;
+
     const response = await fetch(`${API_URL}${endpoint}`, {
-      headers: {
-        'Authorization': token ? `Bearer ${token}` : '',
-      },
+      headers,
     });
-    return handleResponse(response);
+    return handleResponse(response, endpoint);
   },
 
   async post(endpoint: string, data: any) {
     const token = localStorage.getItem('token');
     const isFormData = data instanceof FormData;
     
-    const headers: Record<string, string> = {
-      'Authorization': token ? `Bearer ${token}` : '',
-    };
+    const headers: Record<string, string> = {};
+    if (token) headers['Authorization'] = `Bearer ${token}`;
 
     if (!isFormData) {
       headers['Content-Type'] = 'application/json';
@@ -45,16 +45,15 @@ export const api = {
       headers,
       body: isFormData ? data : JSON.stringify(data),
     });
-    return handleResponse(response);
+    return handleResponse(response, endpoint);
   },
 
   async put(endpoint: string, data: any) {
     const token = localStorage.getItem('token');
     const isFormData = data instanceof FormData;
 
-    const headers: Record<string, string> = {
-      'Authorization': token ? `Bearer ${token}` : '',
-    };
+    const headers: Record<string, string> = {};
+    if (token) headers['Authorization'] = `Bearer ${token}`;
 
     if (!isFormData) {
       headers['Content-Type'] = 'application/json';
@@ -65,17 +64,18 @@ export const api = {
       headers,
       body: isFormData ? data : JSON.stringify(data),
     });
-    return handleResponse(response);
+    return handleResponse(response, endpoint);
   },
 
   async delete(endpoint: string) {
     const token = localStorage.getItem('token');
+    const headers: Record<string, string> = {};
+    if (token) headers['Authorization'] = `Bearer ${token}`;
+
     const response = await fetch(`${API_URL}${endpoint}`, {
       method: 'DELETE',
-      headers: {
-        'Authorization': token ? `Bearer ${token}` : '',
-      },
+      headers,
     });
-    return handleResponse(response);
+    return handleResponse(response, endpoint);
   },
 };

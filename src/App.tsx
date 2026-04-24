@@ -6,6 +6,8 @@ import {
 } from 'react-router-dom';
 import { AuthProvider, useAuth } from './contexts/AuthContext';
 import { Navbar } from './components/layout/Navbar';
+import { Sidebar } from './components/layout/Sidebar';
+import { DashboardLayout } from './components/layout/DashboardLayout';
 import { ProtectedRoute } from './components/auth/ProtectedRoute';
 
 // Pages
@@ -21,21 +23,27 @@ import EditHotel from './pages/EditHotel';
 import ManageRooms from './pages/ManageRooms';
 import Profile from './pages/Profile';
 import Invoice from './pages/Invoice';
+import ForgotPassword from './pages/ForgotPassword';
+import ResetPassword from './pages/ResetPassword';
 
 import ErrorBoundary from './components/common/ErrorBoundary';
+import { ScrollToTop } from './components/common/ScrollToTop';
 import MyReservations from './pages/MyReservations';
+
+import { Toaster } from 'react-hot-toast';
 
 const AppContent: React.FC = () => {
   return (
-    <div className="min-h-screen bg-bg-base flex flex-col font-sans">
-      <Navbar />
-      <main className="flex-grow">
-        <Routes>
-          <Route path="/" element={<Home />} />
-          <Route path="/hotels" element={<HotelList />} />
+    <DashboardLayout>
+      <Toaster position="top-right" />
+      <Routes>
+        <Route path="/" element={<Home />} />
+        <Route path="/hotels" element={<HotelList />} />
           <Route path="/hotels/:id" element={<HotelDetails />} />
           <Route path="/login" element={<Login />} />
           <Route path="/register" element={<Register />} />
+          <Route path="/forgot-password" element={<ForgotPassword />} />
+          <Route path="/reset-password" element={<ResetPassword />} />
           <Route 
             path="/gerant/setup" 
             element={
@@ -108,17 +116,7 @@ const AppContent: React.FC = () => {
         {/* 404 */}
         <Route path="*" element={<div className="p-20 text-center">404 - Page non trouvée</div>} />
       </Routes>
-    </main>
-    
-    <footer className="bg-white border-t border-border-base py-12">
-      <div className="max-w-7xl mx-auto px-4 text-center">
-        <div className="text-xl font-extrabold text-text-main mb-4 italic opacity-20">HôteEase</div>
-        <div className="text-text-muted text-[10px] font-black uppercase tracking-[0.2em]">
-          &copy; 2026 HôteEase Booking - Soutenance Licence SIL
-        </div>
-      </div>
-    </footer>
-  </div>
+    </DashboardLayout>
   );
 };
 
@@ -126,6 +124,7 @@ const App: React.FC = () => {
   return (
     <ErrorBoundary>
       <Router>
+        <ScrollToTop />
         <AuthProvider>
           <AppContent />
         </AuthProvider>

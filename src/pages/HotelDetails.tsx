@@ -2,7 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { useParams, Link, useSearchParams } from 'react-router-dom';
 import { hotelService } from '../services/hotelService';
 import { Hotel, Room } from '../types';
-import { Star, MapPin, Check, Info, Users, ArrowLeft, Loader2, MessageSquare, ChevronLeft, ChevronRight } from 'lucide-react';
+import { Star, MapPin, Check, Info, Users, ArrowLeft, Loader2, MessageSquare, ChevronLeft, ChevronRight, X, Bed, Navigation } from 'lucide-react';
 import { formatPrice, getImageUrl } from '../lib/utils';
 import { motion, AnimatePresence } from 'motion/react';
 import { useAuth } from '../contexts/AuthContext';
@@ -11,6 +11,26 @@ import { reviewService } from '../services/reviewService';
 import { Review } from '../types';
 import { format } from 'date-fns';
 import { fr } from 'date-fns/locale';
+import { loadStripe } from '@stripe/stripe-js';
+import { Elements } from '@stripe/react-stripe-js';
+import { CheckoutForm } from '../components/CheckoutForm';
+import { FedaPayCheckout } from '../components/FedaPayCheckout';
+import { paymentService } from '../services/paymentService';
+import { Smartphone, CreditCard as CardIcon } from 'lucide-react';
+import { MapContainer, TileLayer, Marker, Popup } from 'react-leaflet';
+import L from 'leaflet';
+import 'leaflet/dist/leaflet.css';
+
+// Fix for default marker icon in Leaflet
+delete (L.Icon.Default.prototype as any)._getIconUrl;
+L.Icon.Default.mergeOptions({
+  iconRetinaUrl: 'https://unpkg.com/leaflet@1.9.4/dist/images/marker-icon-2x.png',
+  iconUrl: 'https://unpkg.com/leaflet@1.9.4/dist/images/marker-icon.png',
+  shadowUrl: 'https://unpkg.com/leaflet@1.9.4/dist/images/marker-shadow.png',
+});
+
+
+const stripePromise = loadStripe((import.meta as any).env.VITE_STRIPE_PUBLISHABLE_KEY || '');
 
 const HotelDetails: React.FC = () => {
   const { id } = useParams<{ id: string }>();
@@ -18,6 +38,7 @@ const HotelDetails: React.FC = () => {
   const [hotel, setHotel] = useState<Hotel | null>(null);
   const [rooms, setRooms] = useState<Room[]>([]);
   const [loading, setLoading] = useState(true);
+  const [roomsLoading, setRoomsLoading] = useState(false);
   const { user, profile } = useAuth();
   
   const [bookingRoom, setBookingRoom] = useState<Room | null>(null);
@@ -30,6 +51,12 @@ const HotelDetails: React.FC = () => {
   const [reviews, setReviews] = useState<Review[]>([]);
   const [reviewsLoading, setReviewsLoading] = useState(false);
   const [currentImageIndex, setCurrentImageIndex] = useState(0);
+  const [clientSecret, setClientSecret] = useState<string | null>(null);
+  const [isPaying, setIsPaying] = useState(false);
+  const [paymentMethod, setPaymentMethod] = useState<'card' | 'mobile' | null>(null);
+  const [activeGalleryRoom, setActiveGalleryRoom] = useState<Room | null>(null);
+  const [galleryImgIdx, setGalleryImgIdx] = useState(0);
+  const [selectedRoomType, setSelectedRoomType] = useState('');
 
   const imagesToDisplay = hotel ? [
     hotel.image,
@@ -65,14 +92,24 @@ const HotelDetails: React.FC = () => {
   }, [startDate, endDate, bookingRoom]);
 
   const validateDates = () => {
+    if (!startDate || !endDate) {
+      alert("Veuillez choisir vos dates de séjour.");
+      return false;
+    }
     if (stayDays <= 0) {
-      alert("La date de fin doit être après la date de début.");
+      alert("La date de départ doit être après la date d'arrivée.");
+      return false;
+    }
+    const today = new Date();
+    today.setHours(0,0,0,0);
+    if (new Date(startDate) < today) {
+      alert("La date d'arrivée ne peut pas être dans le passé.");
       return false;
     }
     return true;
   };
 
-  const handleInitialSubmit = (e: React.FormEvent) => {
+  const handleInitialSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!user || !hotel || !bookingRoom || !startDate || !endDate) return;
     if (validateDates()) {
@@ -80,30 +117,55 @@ const HotelDetails: React.FC = () => {
     }
   };
 
-  const handleFinalConfirm = async () => {
+  const initializeCardPayment = async () => {
+    if (!user || !hotel || !bookingRoom || !startDate || !endDate) return;
+    setBookingLoading(true);
+    try {
+      const reservationData = {
+        user_id: user.id,
+        hotel_id: hotel.id,
+        chambre_id: bookingRoom.id,
+        date_arrivee: startDate,
+        date_depart: endDate,
+        prix_total: totalPrice,
+        nb_personnes: bookingRoom.capacite
+      };
+      
+      const response = await paymentService.createPaymentIntent(totalPrice, reservationData, 'XOF');
+      setClientSecret(response.clientSecret);
+      setPaymentMethod('card');
+    } catch (error: any) {
+      console.error(error);
+      alert(`Erreur lors de l'initialisation du paiement : ${error.message || "Problème de configuration serveur"}`);
+    } finally {
+      setBookingLoading(false);
+    }
+  };
+
+  const handlePaymentSuccess = async (paymentIntentId: string, provider: string = 'stripe', extraData: any = {}) => {
     if (!user || !hotel || !bookingRoom) return;
     setBookingLoading(true);
     try {
-      await reservationService.createReservation({
+      const reservationData = {
         user_id: user.id,
         hotel_id: hotel.id,
-        hotel_nom: hotel.nom,
         chambre_id: bookingRoom.id,
-        chambre_type: bookingRoom.type,
-        chambre_prix: bookingRoom.prix,
-        client_nom: user.nom,
-        client_prenom: user.prenom,
         date_arrivee: startDate,
         date_depart: endDate,
-        statut: 'en_attente',
-        demande_speciale: "",
-      });
-      alert("Réservation effectuée avec succès !");
+        prix_total: totalPrice,
+        nb_personnes: bookingRoom.capacite
+      };
+
+      await paymentService.confirmPayment(paymentIntentId, reservationData, provider, extraData);
+      alert("Réservation confirmée avec succès !");
       setBookingRoom(null);
       setIsConfirming(false);
+      setIsPaying(false);
+      setPaymentMethod(null);
+      setClientSecret(null);
     } catch (error) {
       console.error(error);
-      alert("Erreur lors de la réservation.");
+      alert("Erreur lors de la confirmation de la réservation.");
     } finally {
       setBookingLoading(false);
     }
@@ -112,8 +174,14 @@ const HotelDetails: React.FC = () => {
   useEffect(() => {
     const fetchHotelData = async () => {
       if (!id) return;
-      const h = await hotelService.getHotelById(id);
-      setHotel(h);
+      try {
+        const h = await hotelService.getHotelById(id);
+        setHotel(h);
+      } catch (error) {
+        console.error("Error fetching hotel:", error);
+      } finally {
+        setLoading(false);
+      }
     };
     fetchHotelData();
   }, [id]);
@@ -121,10 +189,18 @@ const HotelDetails: React.FC = () => {
   useEffect(() => {
     const fetchRoomsData = async () => {
       if (!id) return;
-      setLoading(true);
-      const roomsData = await hotelService.getRooms(id, startDate || undefined, endDate || undefined);
-      setRooms(roomsData);
-      setLoading(false);
+      setRoomsLoading(true);
+      try {
+        const roomsData = await hotelService.getRooms(id, { 
+          checkin: startDate || undefined, 
+          checkout: endDate || undefined 
+        });
+        setRooms(roomsData);
+      } catch (error) {
+        console.error("Error fetching rooms:", error);
+      } finally {
+        setRoomsLoading(false);
+      }
     };
     fetchRoomsData();
   }, [id, startDate, endDate]);
@@ -140,8 +216,19 @@ const HotelDetails: React.FC = () => {
     fetchReviews();
   }, [id]);
 
-  if (loading) return <div className="p-20 text-center animate-pulse">Chargement des détails...</div>;
-  if (!hotel) return <div className="p-20 text-center">Hôtel introuvable.</div>;
+  if (loading && !hotel) return <div className="p-20 text-center animate-pulse">Chargement des détails de l'établissement...</div>;
+  if (!hotel && !loading) return <div className="p-20 text-center">Hôtel introuvable.</div>;
+
+  const filteredRooms = selectedRoomType 
+    ? rooms.filter(r => r.type === selectedRoomType)
+    : rooms;
+
+  const roomTypeCounts = rooms.reduce((acc, room) => {
+    acc[room.type] = (acc[room.type] || 0) + 1;
+    return acc;
+  }, {} as Record<string, number>);
+
+  const uniqueRoomTypes = Object.keys(roomTypeCounts);
 
   return (
     <div className="max-w-7xl mx-auto px-4 py-12 space-y-12">
@@ -165,6 +252,14 @@ const HotelDetails: React.FC = () => {
             </div>
             <p className="flex items-center gap-2 text-text-muted text-sm font-medium">
               <MapPin className="h-4 w-4 text-primary" /> {hotel.adresse}
+              {hotel.latitude && hotel.longitude && (
+                <button 
+                  onClick={() => window.open(`https://www.google.com/maps/dir/?api=1&destination=${hotel.latitude},${hotel.longitude}`, '_blank')}
+                  className="flex items-center gap-1 ml-2 text-primary hover:underline font-bold text-xs"
+                >
+                  <Navigation className="h-3 w-3" /> GPS
+                </button>
+              )}
             </p>
           </div>
 
@@ -272,75 +367,270 @@ const HotelDetails: React.FC = () => {
 
       {/* Rooms Section */}
       <section className="space-y-10 pt-16 border-t border-border-base">
-        <div className="flex justify-between items-end">
+        <div className="flex flex-col md:flex-row justify-between items-end gap-6">
           <div className="space-y-1">
             <div className="text-[10px] font-black text-primary uppercase tracking-widest">Configuration</div>
             <h2 className="text-3xl font-black text-text-main tracking-tight">Hébergements</h2>
           </div>
-          <div className="text-text-muted font-bold text-xs uppercase tracking-widest">
-            {rooms.length} {startDate && endDate ? 'Suites disponibles pour vos dates' : 'Suites répertoriées'}
+          <div className="flex flex-col sm:flex-row items-center gap-4 w-full md:w-auto">
+            <div className="flex items-center gap-2 bg-bg-base border border-border-base p-1.5 rounded-2xl overflow-x-auto scrollbar-hide w-full sm:w-auto">
+              <button 
+                onClick={() => setSelectedRoomType('')}
+                className={`whitespace-nowrap px-4 py-2 rounded-xl text-[10px] font-black uppercase tracking-widest transition-all ${
+                  selectedRoomType === '' ? 'bg-primary text-white shadow-lg' : 'text-text-muted hover:bg-white'
+                }`}
+              >
+                Tous
+              </button>
+              {uniqueRoomTypes.map(type => (
+                <button 
+                  key={type}
+                  onClick={() => setSelectedRoomType(type)}
+                  className={`whitespace-nowrap px-4 py-2 rounded-xl text-[10px] font-black uppercase tracking-widest transition-all ${
+                    selectedRoomType === type ? 'bg-primary text-white shadow-lg' : 'text-text-muted hover:bg-white'
+                  }`}
+                >
+                  {type} ({roomTypeCounts[type]})
+                </button>
+              ))}
+            </div>
+            <div className="text-text-muted font-bold text-[10px] uppercase tracking-widest shrink-0">
+              {filteredRooms.length} {startDate && endDate ? 'Suites disponibles' : 'Suites répertoriées'}
+            </div>
           </div>
         </div>
 
-        <div className="grid md:grid-cols-2 gap-10">
-          {rooms.map((room) => (
-            <div key={room.id} className="bg-white rounded-card p-6 border border-border-base flex flex-col sm:flex-row gap-8 hover:shadow-xl transition-all group">
-              <div className="sm:w-1/3 h-56 rounded-2xl overflow-hidden shrink-0 border border-border-base">
-                <img 
-                  src={getImageUrl(room.image, 'https://picsum.photos/seed/room/400/300')} 
-                  className="w-full h-full object-cover transition-transform duration-700 group-hover:scale-110" 
-                  alt={room.type} 
-                  referrerPolicy="no-referrer" 
-                />
+        <div className="grid md:grid-cols-2 gap-10 relative">
+          {roomsLoading && (
+            <div className="absolute inset-0 bg-white/60 backdrop-blur-[2px] z-10 flex items-center justify-center rounded-[2.5rem]">
+              <div className="bg-white p-6 rounded-full shadow-2xl flex items-center gap-3 border border-border-base">
+                <Loader2 className="h-6 w-6 animate-spin text-primary" />
+                <span className="text-xs font-black uppercase tracking-widest text-text-main">Mise à jour des prix...</span>
               </div>
-              <div className="flex-grow flex flex-col justify-between py-2">
-                <div className="space-y-4">
-                  <div className="flex justify-between items-start">
-                    <h3 className="text-xl font-black text-text-main uppercase tracking-tight">{room.type}</h3>
-                    <div className="flex items-center gap-1.5 px-2 py-1 bg-bg-base rounded-lg text-text-muted text-[10px] font-bold uppercase">
-                      <Users className="h-3 w-3" /> {room.capacite} Pers.
+            </div>
+          )}
+          {filteredRooms.length > 0 ? filteredRooms.map((room) => {
+            const roomImages = [room.image, ...(room.images || [])].filter(Boolean) as string[];
+            return (
+              <div key={room.id} className="bg-white rounded-card p-6 border border-border-base flex flex-col sm:flex-row gap-8 hover:shadow-xl transition-all group">
+                <div 
+                  className="sm:w-1/3 h-56 rounded-2xl overflow-hidden shrink-0 border border-border-base relative cursor-pointer group/img"
+                  onClick={() => {
+                    setActiveGalleryRoom(room);
+                    setGalleryImgIdx(0);
+                  }}
+                >
+                  <img 
+                    src={getImageUrl(room.image, '/hotel-placeholder.jpg')} 
+                    className="w-full h-full object-cover transition-transform duration-700 group-hover/img:scale-110" 
+                    alt={room.type} 
+                    referrerPolicy="no-referrer" 
+                  />
+                  {roomImages.length > 1 && (
+                    <div className="absolute bottom-3 right-3 bg-black/60 backdrop-blur-sm text-white text-[8px] font-black px-2 py-1 rounded-lg uppercase tracking-widest opacity-0 group-hover/img:opacity-100 transition-opacity">
+                      +{roomImages.length - 1} photos
+                    </div>
+                  )}
+                  <div className="absolute inset-0 bg-black/20 opacity-0 group-hover/img:opacity-100 transition-opacity flex items-center justify-center">
+                    <span className="bg-white/90 text-text-main px-4 py-2 rounded-full text-[9px] font-black uppercase tracking-widest shadow-xl transform translate-y-4 group-hover/img:translate-y-0 transition-transform">Explorer</span>
+                  </div>
+                </div>
+                <div className="flex-grow flex flex-col justify-between py-2">
+                  <div className="space-y-4">
+                    <div className="flex justify-between items-start">
+                      <h3 className="text-xl font-black text-text-main uppercase tracking-tight">{room.type}</h3>
+                      <div className="flex items-center gap-1.5 px-2 py-1 bg-bg-base rounded-lg text-text-muted text-[10px] font-bold uppercase">
+                        <Users className="h-3 w-3" /> {room.capacite} Pers.
+                      </div>
+                    </div>
+                    <p className="text-text-muted text-xs font-medium leading-relaxed line-clamp-3">
+                      {room.description}
+                    </p>
+                  </div>
+                  
+                  <div className="flex items-center justify-between pt-6 border-t border-border-base/40">
+                    <div className="flex flex-col">
+                      <span className="text-2xl font-black text-primary leading-none">{formatPrice(room.prix)}</span>
+                      <span className="text-[10px] text-text-muted font-black uppercase tracking-widest mt-1">Par nuitée</span>
+                    </div>
+                    {(!profile || profile.role === 'client') && (
+                      <button 
+                        onClick={() => {
+                          if (!startDate || !endDate) {
+                            alert("Veuillez d'abord sélectionner vos dates dans la section 'Vérifier la disponibilité' ci-dessus.");
+                            document.getElementById('availability-checker')?.scrollIntoView({ behavior: 'smooth' });
+                            return;
+                          }
+                          setBookingRoom(room);
+                        }}
+                        className="bg-primary text-white px-8 py-3 rounded-button text-xs font-black uppercase tracking-widest hover:bg-indigo-700 transition-all shadow-sm active:scale-95"
+                      >
+                        Réserver
+                      </button>
+                    )}
+                  </div>
+                </div>
+              </div>
+            );
+          }) : (
+            <div className="md:col-span-2 py-20 text-center bg-gray-50 rounded-[2.5rem] border border-dashed border-border-base space-y-4">
+               <Info className="h-10 w-10 text-text-muted/20 mx-auto" />
+               <div className="space-y-1">
+                 <p className="text-lg font-bold text-text-main">Aucune chambre disponible</p>
+                 <p className="text-sm text-text-muted">Essayez d'autres dates ou modifiez vos filtres de recherche.</p>
+               </div>
+            </div>
+          )}
+        </div>
+      </section>
+
+      {/* Room Gallery Modal */}
+      <AnimatePresence>
+        {activeGalleryRoom && (
+          <div className="fixed inset-0 z-[100] flex items-center justify-center p-4 sm:p-12">
+            <motion.div 
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              onClick={() => setActiveGalleryRoom(null)}
+              className="absolute inset-0 bg-black/95 backdrop-blur-xl"
+            />
+            <motion.div 
+              initial={{ scale: 0.9, opacity: 0 }}
+              animate={{ scale: 1, opacity: 1 }}
+              exit={{ scale: 0.9, opacity: 0 }}
+              className="relative w-full max-w-6xl aspect-[16/10] bg-zinc-900 rounded-[3rem] overflow-hidden shadow-2xl flex flex-col sm:flex-row shadow-black"
+            >
+              {/* Main Image Area */}
+              <div className="flex-grow relative bg-black group/gallery">
+                {(() => {
+                  const galleryImages = [activeGalleryRoom.image, ...(activeGalleryRoom.images || [])].filter(Boolean) as string[];
+                  return (
+                    <>
+                      <AnimatePresence mode="wait">
+                        <motion.img 
+                          key={galleryImgIdx}
+                          src={getImageUrl(galleryImages[galleryImgIdx])}
+                          initial={{ opacity: 0, scale: 1.1 }}
+                          animate={{ opacity: 1, scale: 1 }}
+                          exit={{ opacity: 0, scale: 0.95 }}
+                          className="w-full h-full object-contain"
+                          alt={`${activeGalleryRoom.type} - photo ${galleryImgIdx + 1}`}
+                        />
+                      </AnimatePresence>
+
+                      <button 
+                        onClick={() => setActiveGalleryRoom(null)}
+                        className="absolute top-8 right-8 p-3 bg-white/10 hover:bg-white/20 text-white rounded-full backdrop-blur-md transition-all border border-white/10"
+                      >
+                        <X className="h-6 w-6" />
+                      </button>
+
+                      {galleryImages.length > 1 && (
+                        <div className="absolute inset-x-0 top-1/2 -translate-y-1/2 flex justify-between px-8 opacity-0 group-hover/gallery:opacity-100 transition-all">
+                          <button 
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setGalleryImgIdx(prev => (prev - 1 + galleryImages.length) % galleryImages.length);
+                            }}
+                            className="p-4 bg-white/10 hover:bg-white/20 text-white rounded-full backdrop-blur-md shadow-2xl transition-all"
+                          >
+                            <ChevronLeft className="h-8 w-8" />
+                          </button>
+                          <button 
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setGalleryImgIdx(prev => (prev + 1) % galleryImages.length);
+                            }}
+                            className="p-4 bg-white/10 hover:bg-white/20 text-white rounded-full backdrop-blur-md shadow-2xl transition-all"
+                          >
+                            <ChevronRight className="h-8 w-8" />
+                          </button>
+                        </div>
+                      )}
+
+                      <div className="absolute bottom-8 left-1/2 -translate-x-1/2 flex items-center gap-2 px-4 py-2 bg-black/40 backdrop-blur-md rounded-full border border-white/10">
+                        <span className="text-[10px] font-black text-white uppercase tracking-[0.2em]">{galleryImgIdx + 1} / {galleryImages.length}</span>
+                      </div>
+                    </>
+                  );
+                })()}
+              </div>
+
+              {/* Sidebar Info */}
+              <div className="w-full sm:w-80 bg-zinc-900 border-l border-white/5 p-10 flex flex-col justify-between relative">
+                <div className="space-y-8">
+                  <div>
+                    <h3 className="text-2xl font-black text-white tracking-tighter uppercase mb-2">{activeGalleryRoom.type}</h3>
+                    <div className="w-12 h-1.5 bg-primary rounded-full" />
+                  </div>
+                  <div className="space-y-6">
+                    <div className="flex items-center gap-4">
+                      <div className="w-10 h-10 rounded-xl bg-white/5 flex items-center justify-center text-white/50">
+                        <Users className="h-5 w-5" />
+                      </div>
+                      <div>
+                        <p className="text-[9px] font-black text-zinc-500 uppercase tracking-widest">Capacité</p>
+                        <p className="text-sm font-bold text-zinc-200">{activeGalleryRoom.capacite} Voyageurs</p>
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-4">
+                      <div className="w-10 h-10 rounded-xl bg-white/5 flex items-center justify-center text-white/50">
+                        <Bed className="h-5 w-5" />
+                      </div>
+                      <div>
+                        <p className="text-[9px] font-black text-zinc-500 uppercase tracking-widest">Équipements</p>
+                        <p className="text-sm font-bold text-zinc-200 text-wrap leading-tight">{activeGalleryRoom.description?.split(',')[0]} & plus</p>
+                      </div>
                     </div>
                   </div>
-                  <p className="text-text-muted text-xs font-medium leading-relaxed line-clamp-3">
-                    {room.description}
+                  <p className="text-zinc-400 text-sm leading-relaxed font-medium italic">
+                    "{activeGalleryRoom.description}"
                   </p>
                 </div>
-                
-                <div className="flex items-center justify-between pt-6 border-t border-border-base/40">
-                  <div className="flex flex-col">
-                    <span className="text-2xl font-black text-primary leading-none">{formatPrice(room.prix)}</span>
-                    <span className="text-[10px] text-text-muted font-black uppercase tracking-widest mt-1">Par nuitée</span>
+
+                <div className="pt-10 border-t border-white/5">
+                  <div className="flex items-end justify-between mb-8">
+                    <div>
+                      <p className="text-[9px] font-black text-zinc-500 uppercase tracking-widest mb-1">Tarif unique</p>
+                      <p className="text-3xl font-black text-primary">{formatPrice(activeGalleryRoom.prix)}</p>
+                    </div>
                   </div>
-                  {(!profile || profile.role === 'client') && (
-                    <button 
-                      onClick={() => {
+                  <button 
+                    onClick={() => {
                         if (!startDate || !endDate) {
-                          alert("Veuillez d'abord sélectionner vos dates dans la section 'Vérifier la disponibilité' ci-dessus.");
+                          alert("Veuillez d'abord sélectionner vos dates.");
+                          setActiveGalleryRoom(null);
                           document.getElementById('availability-checker')?.scrollIntoView({ behavior: 'smooth' });
                           return;
                         }
-                        setBookingRoom(room);
-                      }}
-                      className="bg-primary text-white px-8 py-3 rounded-button text-xs font-black uppercase tracking-widest hover:bg-indigo-700 transition-all shadow-sm active:scale-95"
-                    >
-                      Réserver
-                    </button>
-                  )}
+                        setBookingRoom(activeGalleryRoom);
+                        setActiveGalleryRoom(null);
+                    }}
+                    className="w-full bg-primary text-white py-4 rounded-xl text-xs font-black uppercase tracking-[0.2em] shadow-2xl shadow-primary/20 hover:bg-primary/80 transition-all transform active:scale-95"
+                  >
+                    Réserver cette suite
+                  </button>
                 </div>
               </div>
-            </div>
-          ))}
-        </div>
-      </section>
+            </motion.div>
+          </div>
+        )}
+      </AnimatePresence>
 
       {/* Booking Modal */}
       {bookingRoom && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
-          <div className="absolute inset-0 bg-text-main/80 backdrop-blur-md" onClick={() => { setBookingRoom(null); setIsConfirming(false); }} />
+          <div className="absolute inset-0 bg-text-main/80 backdrop-blur-md" onClick={() => { 
+            setBookingRoom(null); 
+            setIsConfirming(false); 
+            setIsPaying(false);
+            setPaymentMethod(null);
+          }} />
           <motion.div 
             initial={{ y: 50, opacity: 0 }}
             animate={{ y: 0, opacity: 1 }}
-            className="relative bg-white rounded-card p-10 max-w-lg w-full shadow-2xl space-y-8"
+            className="relative bg-white rounded-card p-10 max-w-lg w-full shadow-2xl space-y-8 max-h-[90vh] overflow-y-auto"
           >
             {!isConfirming ? (
               <>
@@ -377,9 +667,18 @@ const HotelDetails: React.FC = () => {
                   </div>
 
                   {!user && (
-                    <div className="p-4 bg-indigo-50 rounded-xl text-primary text-xs font-bold flex gap-3 items-center border border-indigo-100 uppercase tracking-tight">
-                      <Info className="h-4 w-4 shrink-0" />
-                      Authentification requise pour valider
+                    <div className="p-6 bg-indigo-50 rounded-2xl text-primary flex flex-col gap-4 border border-indigo-100">
+                      <div className="flex gap-3 items-center text-xs font-black uppercase tracking-tight">
+                        <Info className="h-4 w-4 shrink-0" />
+                        Authentification requise pour valider
+                      </div>
+                      <Link 
+                        to="/login" 
+                        state={{ from: `/hotels/${id}` }}
+                        className="w-full bg-white text-primary text-center py-3 rounded-xl text-[10px] font-black uppercase tracking-[0.2em] border border-primary/20 hover:bg-primary hover:text-white transition-all shadow-sm"
+                      >
+                        S'authentifier
+                      </Link>
                     </div>
                   )}
 
@@ -444,29 +743,143 @@ const HotelDetails: React.FC = () => {
                 </div>
 
                 <div className="flex flex-col gap-4">
-                  <button 
-                    onClick={handleFinalConfirm}
-                    disabled={bookingLoading}
-                    className="w-full bg-primary text-white py-5 rounded-button font-black text-xs uppercase tracking-[0.2em] hover:bg-indigo-700 transition-all shadow-xl shadow-indigo-200 active:scale-[0.98] disabled:opacity-50 flex items-center justify-center gap-3"
-                  >
-                    {bookingLoading ? (
-                      <>
-                        <Loader2 className="h-5 w-5 animate-spin" /> Traitement en cours...
-                      </>
-                    ) : 'Confirmer et Payer'}
-                  </button>
-                  <button 
-                    onClick={() => setIsConfirming(false)}
-                    className="w-full text-text-muted py-2 font-black text-[10px] uppercase tracking-widest hover:text-text-main transition-colors"
-                  >
-                    Corriger les informations
-                  </button>
+                  {isPaying ? (
+                    paymentMethod === 'card' && clientSecret ? (
+                      <Elements 
+                        stripe={stripePromise} 
+                        options={{ 
+                          clientSecret,
+                          appearance: { theme: 'stripe' }
+                        }}
+                      >
+                        <CheckoutForm 
+                          amount={totalPrice}
+                          onSuccess={(id) => handlePaymentSuccess(id, 'stripe')}
+                          onCancel={() => { setIsPaying(false); setPaymentMethod(null); }}
+                        />
+                      </Elements>
+                    ) : paymentMethod === 'mobile' ? (
+                      <FedaPayCheckout 
+                        amount={totalPrice}
+                        userDetails={{
+                          nom: user?.nom || '',
+                          prenom: user?.prenom || '',
+                          email: user?.email || ''
+                        }}
+                        reservationData={{
+                          user_id: user?.id,
+                          chambre_id: bookingRoom?.id,
+                          date_arrivee: startDate,
+                          date_depart: endDate,
+                          prix_total: totalPrice,
+                          nb_personnes: 1
+                        }}
+                        onSuccess={(ref) => handlePaymentSuccess(ref, 'fedapay')}
+                        onCancel={() => { setIsPaying(false); setPaymentMethod(null); }}
+                      />
+                    ) : (
+                      <div className="space-y-4">
+                        <div className="text-center mb-6">
+                          <h4 className="text-sm font-black text-slate-800 uppercase tracking-widest mb-1">Choisir le mode de paiement</h4>
+                          <p className="text-[10px] text-slate-500 font-bold">Sélectionnez votre préférence</p>
+                        </div>
+                        
+                        <div className="grid grid-cols-1 gap-3">
+                          <button
+                            onClick={initializeCardPayment}
+                            disabled={bookingLoading}
+                            className="flex items-center gap-4 p-5 bg-white border-2 border-border-base rounded-2xl hover:border-primary hover:bg-primary/5 transition-all group disabled:opacity-50"
+                          >
+                            <div className="p-3 bg-indigo-50 text-primary rounded-xl group-hover:bg-primary group-hover:text-white transition-colors">
+                              {bookingLoading ? <Loader2 className="h-6 w-6 animate-spin" /> : <CardIcon className="h-6 w-6" />}
+                            </div>
+                            <div className="text-left">
+                              <p className="font-black text-sm text-text-main uppercase tracking-tight">Carte Bancaire</p>
+                              <p className="text-[9px] text-text-muted font-bold uppercase">VISA, Mastercard, Amex</p>
+                            </div>
+                          </button>
+
+                          <button
+                            onClick={() => setPaymentMethod('mobile')}
+                            className="flex items-center gap-4 p-5 bg-white border-2 border-border-base rounded-2xl hover:border-emerald-500 hover:bg-emerald-50 transition-all group"
+                          >
+                            <div className="p-3 bg-emerald-50 text-emerald-500 rounded-xl group-hover:bg-emerald-500 group-hover:text-white transition-colors">
+                              <Smartphone className="h-6 w-6" />
+                            </div>
+                            <div className="text-left">
+                              <p className="font-black text-sm text-text-main uppercase tracking-tight">Mobile Money</p>
+                              <p className="text-[9px] text-text-muted font-bold uppercase">MTN, Moov, Orange</p>
+                            </div>
+                          </button>
+                        </div>
+
+                        <button 
+                          onClick={() => setIsPaying(false)}
+                          className="w-full text-text-muted py-2 font-black text-[10px] uppercase tracking-widest hover:text-text-main transition-colors"
+                        >
+                          Annuler
+                        </button>
+                      </div>
+                    )
+                  ) : (
+                    <>
+                      <button 
+                        onClick={() => setIsPaying(true)}
+                        disabled={bookingLoading}
+                        className="w-full bg-primary text-white py-5 rounded-button font-black text-xs uppercase tracking-[0.2em] hover:bg-indigo-700 transition-all shadow-xl shadow-indigo-200 active:scale-[0.98] disabled:opacity-50 flex items-center justify-center gap-3"
+                      >
+                        {bookingLoading ? (
+                          <>
+                            <Loader2 className="h-5 w-5 animate-spin" /> Préparation...
+                          </>
+                        ) : 'Payer maintenant'}
+                      </button>
+                      <button 
+                        onClick={() => setIsConfirming(false)}
+                        className="w-full text-text-muted py-2 font-black text-[10px] uppercase tracking-widest hover:text-text-main transition-colors"
+                      >
+                        Corriger les informations
+                      </button>
+                    </>
+                  )}
                 </div>
               </div>
             )}
           </motion.div>
         </div>
       )}
+      {/* Map Section */}
+      {hotel.latitude && hotel.longitude && (
+        <section className="space-y-6">
+          <div className="flex justify-between items-end">
+            <div className="space-y-1">
+              <div className="text-[10px] font-black text-primary uppercase tracking-widest">Localisation précise</div>
+              <h2 className="text-3xl font-black text-text-main tracking-tight">Emplacement sur la carte</h2>
+            </div>
+            <button 
+              onClick={() => window.open(`https://www.google.com/maps/dir/?api=1&destination=${hotel.latitude},${hotel.longitude}`, '_blank')}
+              className="px-6 py-3 bg-bg-base border border-border-base rounded-xl text-text-main font-bold text-xs hover:bg-bg-subtle transition-colors flex items-center gap-2"
+            >
+              <Navigation className="h-4 w-4 text-primary" />
+              Itinéraire GPS
+            </button>
+          </div>
+          <div className="h-[400px] rounded-[2.5rem] overflow-hidden border border-border-base relative z-0">
+             <MapContainer center={[hotel.latitude, hotel.longitude]} zoom={15} style={{ height: '100%', width: '100%' }}>
+                <TileLayer url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png" />
+                <Marker position={[hotel.latitude, hotel.longitude]}>
+                  <Popup>
+                    <div className="p-2">
+                       <p className="font-bold">{hotel.nom}</p>
+                       <p className="text-[10px] text-text-muted">{hotel.adresse}</p>
+                    </div>
+                  </Popup>
+                </Marker>
+             </MapContainer>
+          </div>
+        </section>
+      )}
+
       {/* Reviews Section */}
       <section className="space-y-10 pt-16 border-t border-border-base">
         <div className="flex flex-col md:flex-row justify-between items-end gap-6">

@@ -7,6 +7,11 @@ export interface UserProfile {
   email: string;
   role: UserRole;
   phone?: string;
+  ifu?: string;
+  verification_status?: 'pending' | 'verified' | 'rejected';
+  kyc_doc?: string;
+  kyc_doc_recto?: string;
+  kyc_doc_verso?: string;
   created_at?: any;
 }
 
@@ -38,6 +43,7 @@ export interface Room {
   statut: 'libre' | 'occupée' | 'maintenance';
   description: string;
   image?: string;
+  images?: string[];
 }
 
 export interface Reservation {
@@ -52,6 +58,7 @@ export interface Reservation {
   hotel_nom?: string;
   chambre_type?: string;
   chambre_prix?: number;
+  prix_total?: number;
   client_nom?: string;
   client_prenom?: string;
 }

@@ -26,42 +26,118 @@ L.Icon.Default.mergeOptions({
   shadowUrl: 'https://unpkg.com/leaflet@1.9.4/dist/images/marker-shadow.png',
 });
 
-const LocationMarker = ({ position, setPosition }: { position: L.LatLng | null, setPosition: (pos: L.LatLng) => void }) => {
-  useMapEvents({
+const LocationMarker = ({ position, setPosition, onCityFound }: { position: L.LatLng | null, setPosition: (pos: L.LatLng) => void, onCityFound?: (city: string) => void }) => {
+  const map = useMapEvents({
     click(e) {
       setPosition(e.latlng);
+      map.flyTo(e.latlng, map.getZoom());
+      if (onCityFound) {
+        fetch(`https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${e.latlng.lat}&lon=${e.latlng.lng}`)
+          .then(res => res.json())
+          .then(data => {
+            const city = data.address.city || data.address.town || data.address.village || data.address.suburb || '';
+            if (city) onCityFound(city);
+          })
+          .catch(err => console.error("Error geocoding:", err));
+      }
     },
   });
 
-  return position === null ? null : (
-    <Marker position={position}></Marker>
+  const markerRef = React.useRef<L.Marker>(null);
+  const eventHandlers = React.useMemo(
+    () => ({
+      dragend() {
+        const marker = markerRef.current;
+        if (marker != null) {
+          const newPos = marker.getLatLng();
+          setPosition(newPos);
+          if (onCityFound) {
+            fetch(`https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${newPos.lat}&lon=${newPos.lng}`)
+              .then(res => res.json())
+              .then(data => {
+                const city = data.address.city || data.address.town || data.address.village || data.address.suburb || '';
+                if (city) onCityFound(city);
+              })
+              .catch(err => console.error("Error geocoding:", err));
+          }
+        }
+      },
+    }),
+    [setPosition, onCityFound],
   );
+
+  return position === null ? null : (
+    <Marker 
+      draggable={true}
+      eventHandlers={eventHandlers}
+      position={position}
+      ref={markerRef}
+    ></Marker>
+  );
+};
+
+const RecenterMap = ({ position }: { position: L.LatLng | null }) => {
+  const map = useMapEvents({});
+  React.useEffect(() => {
+    if (position) {
+      map.flyTo(position, map.getZoom());
+    }
+  }, [position, map]);
+  return null;
 };
 
 const CreateHotel: React.FC = () => {
   const { user } = useAuth();
   const [step, setStep] = useState(1);
   const [loading, setLoading] = useState(false);
+  const [geoLoading, setGeoLoading] = useState(false);
   const navigate = useNavigate();
+
+  React.useEffect(() => {
+    if (user && user.role === 'gerant' && user.verification_status !== 'verified') {
+      navigate('/gerant/dashboard');
+    }
+  }, [user, navigate]);
 
   const [formData, setFormData] = useState({
     nom: '',
     description: '',
     adresse: '',
   });
-  const [imageFile, setImageFile] = useState<File | null>(null);
-  const [imagePreview, setImagePreview] = useState<string | null>(null);
+  const [imageFiles, setImageFiles] = useState<File[]>([]);
+  const [previews, setPreviews] = useState<string[]>([]);
 
   const [position, setPosition] = useState<L.LatLng | null>(new L.LatLng(6.365, 2.418)); // Default Cotonou
 
   const handleImageChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (file) {
-      setImageFile(file);
-      const reader = new FileReader();
-      reader.onloadend = () => setImagePreview(reader.result as string);
-      reader.readAsDataURL(file);
+    const files = Array.from(e.target.files || []) as File[];
+    if (files.length > 0) {
+      if (imageFiles.length + files.length > 5) {
+        alert("Vous ne pouvez pas ajouter plus de 5 photos par établissement.");
+        return;
+      }
+
+      const newFiles = [...imageFiles, ...files];
+      setImageFiles(newFiles);
+
+      files.forEach(file => {
+        const reader = new FileReader();
+        reader.onloadend = () => {
+          setPreviews(prev => [...prev, reader.result as string]);
+        };
+        reader.readAsDataURL(file);
+      });
     }
+  };
+
+  const removeImage = (index: number) => {
+    const newFiles = [...imageFiles];
+    newFiles.splice(index, 1);
+    setImageFiles(newFiles);
+
+    const newPreviews = [...previews];
+    newPreviews.splice(index, 1);
+    setPreviews(newPreviews);
   };
 
   const handleCreate = async () => {
@@ -75,15 +151,18 @@ const CreateHotel: React.FC = () => {
       data.append('gerant_id', user.id);
       data.append('latitude', String(position?.lat || 6.365));
       data.append('longitude', String(position?.lng || 2.418));
-      if (imageFile) {
-        data.append('image', imageFile);
-      }
+      
+      // Add all images to "room_photos" field
+      imageFiles.forEach(file => {
+        data.append('room_photos', file);
+      });
 
       await hotelService.createHotel(data);
       navigate('/gerant/dashboard');
-    } catch (error) {
-      console.error(error);
-      alert("Erreur lors de la création de l'hôtel");
+    } catch (error: any) {
+      console.error('Hotel Create Error:', error);
+      const detail = error.message || "Erreur inconnue";
+      alert(`Erreur lors de la création de l'hôtel: ${detail}`);
     } finally {
       setLoading(false);
     }
@@ -164,29 +243,39 @@ const CreateHotel: React.FC = () => {
                   </div>
 
                   <div className="space-y-1.5 md:col-span-2">
-                    <label className="text-[10px] font-black text-text-muted uppercase tracking-widest px-1">Photo de l'hôtel</label>
-                    <div className="relative">
-                      {!imagePreview ? (
-                        <label className="flex flex-col items-center justify-center w-full h-48 border-2 border-dashed border-border-base rounded-xl cursor-pointer hover:bg-gray-50 transition-colors">
-                          <div className="flex flex-col items-center justify-center pt-5 pb-6">
-                            <ImagePlus className="w-10 h-10 text-text-muted mb-3" />
-                            <p className="text-sm text-text-muted font-bold">Cliquez pour ajouter une photo</p>
-                            <p className="text-xs text-text-muted">PNG, JPG ou WEBP (Max 5MB)</p>
-                          </div>
-                          <input type="file" className="hidden" accept="image/*" onChange={handleImageChange} />
-                        </label>
-                      ) : (
-                        <div className="relative h-48 rounded-xl overflow-hidden group">
-                          <img src={imagePreview} alt="Preview" className="w-full h-full object-cover" />
+                    <label className="text-[10px] font-black text-text-muted uppercase tracking-widest px-1">Photos de l'hôtel (Max 5)</label>
+                    <div className="grid grid-cols-2 sm:grid-cols-3 gap-4">
+                      {previews.map((preview, idx) => (
+                        <div key={idx} className="relative h-32 rounded-xl overflow-hidden group border border-border-base">
+                          <img src={preview} alt={`Preview ${idx}`} className="w-full h-full object-cover" />
                           <button 
-                            onClick={() => { setImageFile(null); setImagePreview(null); }}
-                            className="absolute top-2 right-2 p-2 bg-red-500 text-white rounded-full opacity-0 group-hover:opacity-100 transition-opacity"
+                            type="button"
+                            onClick={() => removeImage(idx)}
+                            className="absolute top-2 right-2 p-1.5 bg-red-500 text-white rounded-full opacity-0 group-hover:opacity-100 transition-opacity shadow-lg"
                           >
-                            <X className="h-4 w-4" />
+                            <X className="h-3 w-3" />
                           </button>
+                          {idx === 0 && (
+                            <div className="absolute bottom-0 left-0 right-0 bg-primary/80 text-white text-[8px] font-black uppercase py-1 text-center">
+                              Image principale
+                            </div>
+                          )}
                         </div>
+                      ))}
+                      
+                      {previews.length < 5 && (
+                        <label className="flex flex-col items-center justify-center h-32 border-2 border-dashed border-border-base rounded-xl cursor-pointer hover:bg-gray-50 transition-colors">
+                          <div className="flex flex-col items-center justify-center">
+                            <Plus className="w-6 h-6 text-text-muted mb-1" />
+                            <span className="text-[9px] text-text-muted font-bold uppercase">Ajouter</span>
+                          </div>
+                          <input type="file" className="hidden" accept="image/*" multiple onChange={handleImageChange} />
+                        </label>
                       )}
                     </div>
+                    {previews.length === 0 && (
+                      <p className="text-[10px] text-red-500 font-bold mt-2 italic px-1">Au moins une photo est requise pour une meilleure visibilité.</p>
+                    )}
                   </div>
                 </div>
 
@@ -231,8 +320,46 @@ const CreateHotel: React.FC = () => {
                 </div>
 
                 <div className="space-y-3">
-                  <label className="text-[10px] font-black text-text-muted uppercase tracking-widest px-1 flex justify-between">
+                  <label className="text-[10px] font-black text-text-muted uppercase tracking-widest px-1 flex justify-between items-center">
                     <span>Cliquez sur la carte pour définir la position</span>
+                    <button 
+                      type="button"
+                      disabled={geoLoading}
+                      onClick={() => {
+                        setGeoLoading(true);
+                        if (navigator.geolocation) {
+                          navigator.geolocation.getCurrentPosition(
+                            (pos) => {
+                              const newPos = new L.LatLng(pos.coords.latitude, pos.coords.longitude);
+                              setPosition(newPos);
+                              setFormData(prev => ({ ...prev, adresse: `Lat: ${pos.coords.latitude.toFixed(6)}, Lng: ${pos.coords.longitude.toFixed(6)}` }));
+                              
+                              // Reverse geocoding to find city
+                              fetch(`https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${pos.coords.latitude}&lon=${pos.coords.longitude}`)
+                                .then(res => res.json())
+                                .then(data => {
+                                  const city = data.address.city || data.address.town || data.address.village || data.address.suburb || '';
+                                  if (city) setFormData(prev => ({ ...prev, ville: city }));
+                                })
+                                .catch(err => console.error("Error geocoding:", err));
+
+                              setGeoLoading(false);
+                            },
+                            (err) => {
+                              console.error(err);
+                              alert("Impossible de récupérer votre position réelle. Vérifiez vos permissions.");
+                              setGeoLoading(false);
+                            },
+                            { enableHighAccuracy: true, timeout: 5000, maximumAge: 0 }
+                          );
+                        } else {
+                          setGeoLoading(false);
+                        }
+                      }}
+                      className={`${geoLoading ? 'opacity-50 cursor-not-allowed' : 'hover:underline'} text-primary text-[9px] font-black uppercase tracking-wider`}
+                    >
+                      {geoLoading ? 'Localisation...' : 'Utiliser ma position'}
+                    </button>
                     {position && <span className="text-primary italic font-bold">Position définie ✓</span>}
                   </label>
                   <div className="h-[300px] rounded-xl overflow-hidden border border-border-base z-0">
@@ -240,7 +367,12 @@ const CreateHotel: React.FC = () => {
                       <TileLayer
                         url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
                       />
-                      <LocationMarker position={position} setPosition={setPosition} />
+                      <LocationMarker 
+                        position={position} 
+                        setPosition={setPosition} 
+                        onCityFound={(city) => setFormData(prev => ({ ...prev, ville: city }))}
+                      />
+                      <RecenterMap position={position} />
                     </MapContainer>
                   </div>
                 </div>

@@ -9,8 +9,8 @@ interface AuthContextType {
   isAdmin: boolean;
   isGerant: boolean;
   isClient: boolean;
-  login: (email: string, password: string) => Promise<void>;
-  register: (nom: string, prenom: string, email: string, password: string, role: UserRole) => Promise<void>;
+  login: (email: string, password: string) => Promise<UserProfile>;
+  register: (nom: string, prenom: string, email: string, password: string, role: UserRole, ifu?: string, kycRecto?: File, kycVerso?: File, phone?: string) => Promise<UserProfile>;
   logout: () => Promise<void>;
   refreshUser: () => Promise<void>;
   hasHotels: boolean;
@@ -75,12 +75,24 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     if (userData.role === 'gerant') {
       await checkManagerHotels(userData.id);
     }
+    return userData;
   };
 
-  const register = async (nom: string, prenom: string, email: string, password: string, role: UserRole) => {
-    const { id } = await api.post('/auth/register', { nom, prenom, email, password, role });
+  const register = async (nom: string, prenom: string, email: string, password: string, role: UserRole, ifu?: string, kycRecto?: File, kycVerso?: File, phone?: string) => {
+    const formData = new FormData();
+    formData.append('nom', nom);
+    formData.append('prenom', prenom);
+    formData.append('email', email);
+    formData.append('password', password);
+    formData.append('role', role);
+    if (ifu) formData.append('ifu', ifu);
+    if (kycRecto) formData.append('kyc_doc_recto', kycRecto);
+    if (kycVerso) formData.append('kyc_doc_verso', kycVerso);
+    if (phone) formData.append('phone', phone);
+
+    await api.post('/auth/register', formData);
     // After registration, usually we login or just auto-login
-    await login(email, password);
+    return await login(email, password);
   };
 
   const logout = async () => {

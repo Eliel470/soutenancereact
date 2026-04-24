@@ -11,23 +11,73 @@ import {
   Loader2, 
   ChevronLeft,
   ImagePlus,
-  X
+  X,
+  Bed,
+  Settings2
 } from 'lucide-react';
 import { motion } from 'motion/react';
 import { hotelService } from '../services/hotelService';
 import { Hotel } from '../types';
 import { getImageUrl } from '../lib/utils';
 
-const LocationMarker = ({ position, setPosition }: { position: L.LatLng | null, setPosition: (pos: L.LatLng) => void }) => {
-  useMapEvents({
+const LocationMarker = ({ position, setPosition, onCityFound }: { position: L.LatLng | null, setPosition: (pos: L.LatLng) => void, onCityFound?: (city: string) => void }) => {
+  const map = useMapEvents({
     click(e) {
       setPosition(e.latlng);
+      map.flyTo(e.latlng, map.getZoom());
+      if (onCityFound) {
+        fetch(`https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${e.latlng.lat}&lon=${e.latlng.lng}`)
+          .then(res => res.json())
+          .then(data => {
+            const city = data.address.city || data.address.town || data.address.village || data.address.suburb || '';
+            if (city) onCityFound(city);
+          })
+          .catch(err => console.error("Error geocoding:", err));
+      }
     },
   });
 
-  return position === null ? null : (
-    <Marker position={position}></Marker>
+  const markerRef = React.useRef<L.Marker>(null);
+  const eventHandlers = React.useMemo(
+    () => ({
+      dragend() {
+        const marker = markerRef.current;
+        if (marker != null) {
+          const newPos = marker.getLatLng();
+          setPosition(newPos);
+          if (onCityFound) {
+            fetch(`https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${newPos.lat}&lon=${newPos.lng}`)
+              .then(res => res.json())
+              .then(data => {
+                const city = data.address.city || data.address.town || data.address.village || data.address.suburb || '';
+                if (city) onCityFound(city);
+              })
+              .catch(err => console.error("Error geocoding:", err));
+          }
+        }
+      },
+    }),
+    [setPosition, onCityFound],
   );
+
+  return position === null ? null : (
+    <Marker 
+      draggable={true}
+      eventHandlers={eventHandlers}
+      position={position}
+      ref={markerRef}
+    ></Marker>
+  );
+};
+
+const RecenterMap = ({ position }: { position: L.LatLng | null }) => {
+  const map = useMapEvents({});
+  useEffect(() => {
+    if (position) {
+      map.flyTo(position, map.getZoom());
+    }
+  }, [position, map]);
+  return null;
 };
 
 const EditHotel: React.FC = () => {
@@ -36,6 +86,13 @@ const EditHotel: React.FC = () => {
   const navigate = useNavigate();
   const [loading, setLoading] = useState(false);
   const [fetching, setFetching] = useState(true);
+  const [geoLoading, setGeoLoading] = useState(false);
+
+  useEffect(() => {
+    if (user && user.role === 'gerant' && user.verification_status !== 'verified') {
+      navigate('/gerant/dashboard');
+    }
+  }, [user, navigate]);
 
   const [formData, setFormData] = useState({
     nom: '',
@@ -43,8 +100,8 @@ const EditHotel: React.FC = () => {
     adresse: '',
     stars: 3
   });
-  const [imageFile, setImageFile] = useState<File | null>(null);
-  const [imagePreview, setImagePreview] = useState<string | null>(null);
+  const [imageFiles, setImageFiles] = useState<File[]>([]);
+  const [previews, setPreviews] = useState<{url: string, file?: File}[]>([]);
   const [position, setPosition] = useState<L.LatLng | null>(null);
 
   useEffect(() => {
@@ -59,7 +116,14 @@ const EditHotel: React.FC = () => {
             adresse: hotel.adresse,
             stars: hotel.stars || 3
           });
-          setImagePreview(hotel.image ? getImageUrl(hotel.image) : null);
+          
+          const initialPreviews: {url: string}[] = [];
+          if (hotel.image) initialPreviews.push({ url: hotel.image });
+          if (hotel.images && Array.isArray(hotel.images)) {
+            hotel.images.forEach(img => initialPreviews.push({ url: img }));
+          }
+          setPreviews(initialPreviews);
+          
           setPosition(new L.LatLng(hotel.latitude, hotel.longitude));
         }
       } catch (err) {
@@ -72,13 +136,25 @@ const EditHotel: React.FC = () => {
   }, [hotelId]);
 
   const handleImageChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (file) {
-      setImageFile(file);
-      const reader = new FileReader();
-      reader.onloadend = () => setImagePreview(reader.result as string);
-      reader.readAsDataURL(file);
+    const files = Array.from(e.target.files || []) as File[];
+    if (files.length > 0) {
+      if (previews.length + files.length > 5) {
+        alert("Maximum 5 photos par établissement.");
+        return;
+      }
+
+      files.forEach(file => {
+        const reader = new FileReader();
+        reader.onloadend = () => {
+          setPreviews(prev => [...prev, { url: reader.result as string, file }]);
+        };
+        reader.readAsDataURL(file);
+      });
     }
+  };
+
+  const removeImage = (index: number) => {
+    setPreviews(prev => prev.filter((_, i) => i !== index));
   };
 
   const handleUpdate = async (e: React.FormEvent) => {
@@ -94,9 +170,19 @@ const EditHotel: React.FC = () => {
       data.append('latitude', String(position?.lat || 6.365));
       data.append('longitude', String(position?.lng || 2.418));
       
-      if (imageFile) {
-        data.append('image', imageFile);
-      }
+      // Separate existing and new
+      const newFiles = previews.filter(p => p.file).map(p => p.file!);
+      const existing = previews.filter(p => !p.file).map(p => p.url);
+
+      newFiles.forEach(file => {
+        data.append('room_photos', file);
+      });
+
+      const existingMain = existing.length > 0 && previews[0].url === existing[0] ? existing[0] : null;
+      data.append('existingMainImage', existingMain || '');
+      
+      const existingSecondaries = existing.filter(url => url !== existingMain);
+      data.append('existingImages', JSON.stringify(existingSecondaries));
 
       await hotelService.updateHotel(hotelId, data);
       navigate('/gerant/dashboard');
@@ -196,12 +282,58 @@ const EditHotel: React.FC = () => {
                 </div>
                 <h2 className="text-lg font-black text-text-main uppercase tracking-tight">Emplacement sur la carte</h2>
               </div>
-              <div className="h-[300px] rounded-3xl overflow-hidden border border-border-base z-0">
-                <MapContainer center={[position?.lat || 6.365, position?.lng || 2.418]} zoom={14} style={{ height: '100%', width: '100%' }}>
-                  <TileLayer url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png" />
-                  <LocationMarker position={position} setPosition={setPosition} />
-                </MapContainer>
-              </div>
+                <div className="flex justify-between items-center px-1 mb-2">
+                  <span className="text-[10px] font-black text-text-muted uppercase tracking-widest">Cliquez sur la carte pour définir la position</span>
+                  <button 
+                    type="button"
+                    disabled={geoLoading}
+                    onClick={() => {
+                      setGeoLoading(true);
+                      if (navigator.geolocation) {
+                        navigator.geolocation.getCurrentPosition(
+                          (pos) => {
+                            const newPos = new L.LatLng(pos.coords.latitude, pos.coords.longitude);
+                            setPosition(newPos);
+                            setFormData(prev => ({ ...prev, adresse: `Lat: ${pos.coords.latitude.toFixed(6)}, Lng: ${pos.coords.longitude.toFixed(6)}` }));
+                            
+                            // Reverse geocoding to find city
+                            fetch(`https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${pos.coords.latitude}&lon=${pos.coords.longitude}`)
+                              .then(res => res.json())
+                              .then(data => {
+                                const city = data.address.city || data.address.town || data.address.village || data.address.suburb || '';
+                                if (city) setFormData(prev => ({ ...prev, ville: city }));
+                              })
+                              .catch(err => console.error("Error geocoding:", err));
+
+                            setGeoLoading(false);
+                          },
+                          (err) => {
+                            console.error(err);
+                            alert("Impossible de récupérer votre position réelle. Vérifiez vos permissions.");
+                            setGeoLoading(false);
+                          },
+                          { enableHighAccuracy: true, timeout: 5000, maximumAge: 0 }
+                        );
+                      } else {
+                        setGeoLoading(false);
+                      }
+                    }}
+                    className={`${geoLoading ? 'opacity-50 cursor-not-allowed' : 'hover:underline'} text-primary text-[9px] font-black uppercase tracking-wider`}
+                  >
+                    {geoLoading ? 'Localisation...' : 'Ma position'}
+                  </button>
+                </div>
+                <div className="h-[300px] rounded-3xl overflow-hidden border border-border-base z-0">
+                  <MapContainer center={[position?.lat || 6.365, position?.lng || 2.418]} zoom={14} style={{ height: '100%', width: '100%' }}>
+                    <TileLayer url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png" />
+                    <LocationMarker 
+                      position={position} 
+                      setPosition={setPosition} 
+                      onCityFound={(city) => setFormData(prev => ({ ...prev, ville: city }))}
+                    />
+                    <RecenterMap position={position} />
+                  </MapContainer>
+                </div>
             </section>
           </div>
 
@@ -211,33 +343,61 @@ const EditHotel: React.FC = () => {
                 <div className="p-3 bg-amber-50 text-amber-600 rounded-2xl">
                   <ImagePlus className="h-5 w-5" />
                 </div>
-                <h2 className="text-lg font-black text-text-main uppercase tracking-tight">Image Principale</h2>
+                <h2 className="text-lg font-black text-text-main uppercase tracking-tight">Photos (Max 5)</h2>
               </div>
               
               <div className="space-y-4">
-                <div className="relative aspect-video rounded-3xl overflow-hidden border-2 border-dashed border-border-base group">
-                  {imagePreview ? (
-                    <>
-                      <img src={imagePreview} className="w-full h-full object-cover" alt="Preview" />
+                <div className="grid grid-cols-1 gap-4">
+                  {previews.map((preview, idx) => (
+                    <div key={idx} className="relative aspect-video rounded-3xl overflow-hidden border border-border-base group">
+                      <img src={getImageUrl(preview.url)} className="w-full h-full object-cover" alt={`Preview ${idx}`} />
                       <div className="absolute inset-0 bg-black/40 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center">
-                         <label className="cursor-pointer bg-white text-text-main px-4 py-2 rounded-xl text-[10px] font-black uppercase tracking-widest">
-                           Changer l'image
-                           <input type="file" className="hidden" accept="image/*" onChange={handleImageChange} />
-                         </label>
+                        <button 
+                          type="button"
+                          onClick={() => removeImage(idx)}
+                          className="bg-red-500 text-white p-2 rounded-full hover:bg-red-600 transition-colors shadow-lg"
+                        >
+                          <X className="h-5 w-5" />
+                        </button>
                       </div>
-                    </>
-                  ) : (
-                    <label className="absolute inset-0 flex flex-col items-center justify-center cursor-pointer hover:bg-gray-50 transition-colors">
-                      <ImagePlus className="h-8 w-8 text-text-muted mb-2" />
-                      <span className="text-[10px] font-black text-text-muted uppercase tracking-widest">Ajouter une photo</span>
-                      <input type="file" className="hidden" accept="image/*" onChange={handleImageChange} />
+                      {idx === 0 && (
+                        <div className="absolute top-4 left-4 bg-primary text-white text-[8px] font-black uppercase px-2 py-1 rounded-lg tracking-widest shadow-lg">
+                          Photo Principale
+                        </div>
+                      )}
+                    </div>
+                  ))}
+                  
+                  {previews.length < 5 && (
+                    <label className="aspect-video flex flex-col items-center justify-center border-2 border-dashed border-border-base rounded-3xl cursor-pointer hover:bg-bg-base transition-all group">
+                      <div className="p-4 bg-bg-base rounded-2xl group-hover:scale-110 transition-transform">
+                        <ImagePlus className="h-8 w-8 text-text-muted" />
+                      </div>
+                      <span className="mt-4 text-[10px] font-black text-text-muted uppercase tracking-widest">Ajouter une photo</span>
+                      <input type="file" className="hidden" accept="image/*" multiple onChange={handleImageChange} />
                     </label>
                   )}
                 </div>
                 <p className="text-[10px] text-text-muted font-medium text-center">
-                  Utilisez une photo de haute qualité pour attirer plus de clients.
+                  La première photo sera utilisée comme couverture de votre établissement.
                 </p>
               </div>
+            </section>
+
+            <section className="bg-white p-8 rounded-[40px] border border-border-base shadow-sm space-y-6">
+              <div className="flex items-center gap-3 border-b border-border-base pb-6">
+                <div className="p-3 bg-emerald-50 text-emerald-600 rounded-2xl">
+                  <Bed className="h-5 w-5" />
+                </div>
+                <h2 className="text-lg font-black text-text-main uppercase tracking-tight">Chambres & Types</h2>
+              </div>
+              <p className="text-xs text-text-muted font-medium mb-4">Gérez les disponibilités, les tarifs et les types de chambres de cet établissement.</p>
+              <Link 
+                to={`/gerant/hotels/${hotelId}/rooms`}
+                className="flex items-center justify-center gap-2 w-full py-4 bg-emerald-50 text-emerald-700 hover:bg-emerald-100 rounded-2xl transition-all text-xs font-black uppercase tracking-widest border border-emerald-100"
+              >
+                <Settings2 className="h-4 w-4" /> Configurer les Chambres
+              </Link>
             </section>
 
             <button

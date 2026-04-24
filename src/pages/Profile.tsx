@@ -11,11 +11,16 @@ import {
   ShieldCheck, 
   Info,
   CheckCircle2,
-  Key
+  Key,
+  Eye,
+  X,
+  FileText,
+  Building2
 } from 'lucide-react';
-import { motion } from 'motion/react';
+import { motion, AnimatePresence } from 'motion/react';
 import { format } from 'date-fns';
 import { fr } from 'date-fns/locale';
+import { getImageUrl } from '../lib/utils';
 
 const Profile: React.FC = () => {
   const { user, refreshUser } = useAuth(); // We'll use refreshUser to refresh the local user state after update
@@ -28,7 +33,8 @@ const Profile: React.FC = () => {
     nom: '',
     prenom: '',
     email: '',
-    phone: ''
+    phone: '',
+    ifu: ''
   });
 
   // Password Form
@@ -38,13 +44,25 @@ const Profile: React.FC = () => {
     confirmPassword: ''
   });
 
+  // KYC Preview state
+  const [kycPreview, setKycPreview] = useState<{
+    isOpen: boolean;
+    url: string;
+    title: string;
+  }>({
+    isOpen: false,
+    url: '',
+    title: ''
+  });
+
   useEffect(() => {
     if (user) {
       setFormData({
         nom: user.nom || '',
         prenom: user.prenom || '',
         email: user.email || '',
-        phone: user.phone || ''
+        phone: user.phone || '',
+        ifu: user.ifu || ''
       });
     }
   }, [user]);
@@ -129,6 +147,76 @@ const Profile: React.FC = () => {
               <h2 className="text-2xl font-black text-text-main tracking-tight uppercase">Informations Personnelles</h2>
               <div className="h-px flex-grow bg-border-base" />
             </div>
+            
+            {/* KYC Documents for Gerants */}
+            {user.role === 'gerant' && (
+              <div className="pt-10 border-t border-border-base space-y-8">
+                <div className="flex items-center gap-3">
+                  <ShieldCheck className="h-5 w-5 text-primary" />
+                  <h3 className="text-lg font-black text-text-main tracking-tight uppercase">Documents de Vérification</h3>
+                </div>
+
+                <div className="grid md:grid-cols-2 gap-8">
+                  <div className="space-y-4">
+                    <label className="text-[10px] font-black text-text-muted uppercase tracking-widest px-1">Document Recto</label>
+                    {user.kyc_doc_recto ? (
+                      <div 
+                        className="group relative aspect-video bg-bg-base rounded-2xl overflow-hidden border border-border-base cursor-pointer"
+                        onClick={() => setKycPreview({ isOpen: true, url: getImageUrl(user.kyc_doc_recto!), title: 'KYC - Recto' })}
+                      >
+                        <img src={getImageUrl(user.kyc_doc_recto)} className="w-full h-full object-cover group-hover:scale-105 transition-transform" />
+                        <div className="absolute inset-0 bg-black/20 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center">
+                          <Eye className="h-6 w-6 text-white" />
+                        </div>
+                      </div>
+                    ) : (
+                      <div className="aspect-video bg-bg-base rounded-2xl border-2 border-dashed border-border-base flex items-center justify-center text-text-muted text-xs italic">Non fourni</div>
+                    )}
+                  </div>
+                  <div className="space-y-4">
+                    <label className="text-[10px] font-black text-text-muted uppercase tracking-widest px-1">Document Verso</label>
+                    {user.kyc_doc_verso ? (
+                      <div 
+                        className="group relative aspect-video bg-bg-base rounded-2xl overflow-hidden border border-border-base cursor-pointer"
+                        onClick={() => setKycPreview({ isOpen: true, url: getImageUrl(user.kyc_doc_verso!), title: 'KYC - Verso' })}
+                      >
+                        <img src={getImageUrl(user.kyc_doc_verso)} className="w-full h-full object-cover group-hover:scale-105 transition-transform" />
+                        <div className="absolute inset-0 bg-black/20 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center">
+                          <Eye className="h-6 w-6 text-white" />
+                        </div>
+                      </div>
+                    ) : (
+                      <div className="aspect-video bg-bg-base rounded-2xl border-2 border-dashed border-border-base flex items-center justify-center text-text-muted text-xs italic">Non fourni</div>
+                    )}
+                  </div>
+                </div>
+
+                {user.kyc_doc && (
+                   <div className="space-y-4">
+                    <label className="text-[10px] font-black text-text-muted uppercase tracking-widest px-1">Autre Document</label>
+                    <div 
+                      className="group relative h-20 bg-bg-base rounded-2xl overflow-hidden border border-border-base cursor-pointer flex items-center px-4 gap-4"
+                      onClick={() => setKycPreview({ isOpen: true, url: getImageUrl(user.kyc_doc!), title: 'KYC - Document' })}
+                    >
+                      <div className="p-3 bg-primary/10 text-primary rounded-xl">
+                        <FileText className="h-5 w-5" />
+                      </div>
+                      <div className="flex-1">
+                        <div className="text-xs font-bold text-text-main">Document de vérification additionnel</div>
+                        <div className="text-[10px] text-text-muted uppercase font-black tracking-widest">Cliquer pour agrandir</div>
+                      </div>
+                      <Eye className="h-4 w-4 text-text-muted/40 group-hover:text-primary transition-colors" />
+                    </div>
+                  </div>
+                )}
+                
+                {user.verification_status === 'rejected' && (
+                  <div className="p-4 bg-red-50 border border-red-100 rounded-xl text-red-600 text-[11px] font-bold">
+                    Votre dossier a été rejeté. Veuillez contacter l'administration pour plus d'informations.
+                  </div>
+                )}
+              </div>
+            )}
 
             <form onSubmit={handleInfoSubmit} className="space-y-8">
               <div className="grid md:grid-cols-2 gap-8">
@@ -191,6 +279,22 @@ const Profile: React.FC = () => {
                     />
                   </div>
                 </div>
+
+                {user.role === 'gerant' && (
+                  <div className="space-y-2">
+                    <label className="text-[10px] font-black text-text-muted uppercase tracking-widest px-1">Numéro IFU</label>
+                    <div className="relative">
+                      <Building2 className="absolute left-4 top-1/2 -translate-y-1/2 h-4 w-4 text-text-muted/40" />
+                      <input 
+                        type="text" 
+                        value={formData.ifu}
+                        onChange={(e) => setFormData({...formData, ifu: e.target.value})}
+                        className="w-full pl-12 pr-6 py-4 bg-bg-base border border-border-base rounded-2xl font-bold text-sm outline-none focus:ring-2 focus:ring-primary/10 focus:border-primary transition-all transition-colors"
+                        placeholder="1234567890123"
+                      />
+                    </div>
+                  </div>
+                )}
               </div>
 
               <div className="pt-4">
@@ -273,6 +377,19 @@ const Profile: React.FC = () => {
                   <span>{user.role}</span>
                 </span>
               </div>
+              {user.role === 'gerant' && (
+                <div className="flex justify-between items-center bg-white p-4 rounded-2xl border border-border-base">
+                  <span className="text-[10px] font-black text-text-muted uppercase tracking-widest">Vérification</span>
+                  <span className={`px-3 py-1 text-[10px] font-black uppercase tracking-widest rounded-lg border ${
+                    user.verification_status === 'verified' ? 'bg-emerald-50 text-emerald-600 border-emerald-100' :
+                    user.verification_status === 'rejected' ? 'bg-red-50 text-red-600 border-red-100' :
+                    'bg-yellow-50 text-yellow-600 border-yellow-100'
+                  }`}>
+                    {user.verification_status === 'verified' ? 'Vérifié' : 
+                     user.verification_status === 'rejected' ? 'Rejeté' : 'En attente'}
+                  </span>
+                </div>
+              )}
               <div className="flex justify-between items-center bg-white p-4 rounded-2xl border border-border-base">
                 <span className="text-[10px] font-black text-text-muted uppercase tracking-widest">Membre depuis</span>
                 <span className="text-[10px] font-bold text-text-main">
@@ -287,6 +404,36 @@ const Profile: React.FC = () => {
           </div>
         </div>
       </div>
+      {/* KYC Preview Large Modal */}
+      <AnimatePresence>
+        {kycPreview.isOpen && (
+          <div className="fixed inset-0 z-[150] flex items-center justify-center p-4 md:p-10 bg-black/90 backdrop-blur-md">
+            <motion.div
+              initial={{ opacity: 0, scale: 0.9 }}
+              animate={{ opacity: 1, scale: 1 }}
+              exit={{ opacity: 0, scale: 0.9 }}
+              className="relative w-full max-w-5xl h-full flex flex-col"
+            >
+              <div className="flex justify-between items-center mb-4 text-white">
+                <h3 className="text-xl font-black uppercase tracking-tight">{kycPreview.title}</h3>
+                <button 
+                  onClick={() => setKycPreview(prev => ({ ...prev, isOpen: false }))}
+                  className="p-3 bg-white/10 hover:bg-white/20 rounded-full transition-all"
+                >
+                  <X className="h-6 w-6" />
+                </button>
+              </div>
+              <div className="flex-1 rounded-[32px] overflow-hidden border border-white/10 bg-white/5 flex items-center justify-center">
+                <img 
+                  src={kycPreview.url} 
+                  className="max-w-full max-h-full object-contain"
+                  alt="KYC Preview"
+                />
+              </div>
+            </motion.div>
+          </div>
+        )}
+      </AnimatePresence>
     </div>
   );
 };

@@ -1,11 +1,12 @@
 import React from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link, useNavigate, useLocation } from 'react-router-dom';
 import { useAuth } from '../../contexts/AuthContext';
-import { Hotel, User, LogOut, LayoutDashboard, Search, CalendarCheck2 } from 'lucide-react';
+import { Hotel, User, LogOut, LayoutDashboard, Search, CalendarCheck2, Plus } from 'lucide-react';
 
 export const Navbar: React.FC = () => {
   const { user, profile, isAdmin, isGerant, logout } = useAuth();
   const navigate = useNavigate();
+  const location = useLocation();
 
   const handleLogout = async () => {
     try {
@@ -47,12 +48,18 @@ export const Navbar: React.FC = () => {
                 </>
               )}
               {isGerant && (
-                <Link to="/gerant/dashboard" className="text-text-muted hover:text-primary flex items-center gap-1 transition-colors">
-                  <LayoutDashboard className="h-4 w-4" /> Gérant
-                </Link>
+                <div className="flex items-center gap-4">
+                  <Link to="/gerant/dashboard" className="text-text-muted hover:text-primary flex items-center gap-1 transition-colors text-[11px] font-black uppercase tracking-widest">
+                    <LayoutDashboard className="h-4 w-4" /> Dashboard Gérant
+                  </Link>
+                </div>
               )}
               {isAdmin && (
-                <Link to="/admin/dashboard" className="text-text-muted hover:text-primary transition-colors">Admin</Link>
+                <div className="flex items-center gap-4">
+                  <Link to="/admin/dashboard" className="text-text-muted hover:text-primary flex items-center gap-1 transition-colors text-[11px] font-black uppercase tracking-widest">
+                    <LayoutDashboard className="h-4 w-4" /> Pilotage Admin
+                  </Link>
+                </div>
               )}
             </div>
           </div>
@@ -69,15 +76,16 @@ export const Navbar: React.FC = () => {
             {user ? (
               <div className="flex items-center gap-4">
                 <div className="user-pill hidden sm:flex items-center gap-3 bg-white px-3 py-1.5 rounded-full border border-border-base transition-shadow hover:shadow-sm notranslate" translate="no">
-                  <div className="user-avatar w-8 h-8 bg-primary rounded-full flex items-center justify-center text-white font-bold text-xs uppercase">
-                    {user.prenom?.substring(0, 1)}{user.nom?.substring(0, 1)}
+                  <div className="user-avatar w-8 h-8 bg-primary rounded-full flex items-center justify-center text-white font-black text-xs uppercase shadow-sm">
+                    {(user.prenom || profile?.prenom || 'U').substring(0, 1)}
+                    {(user.nom || profile?.nom || '').substring(0, 1)}
                   </div>
                   <div className="flex flex-col">
-                    <span className="text-xs font-bold text-text-main leading-none uppercase tracking-wide">
-                      <span>{user.prenom} {user.nom}</span>
+                    <span className="text-xs font-black text-text-main leading-none uppercase tracking-wide">
+                      <span>{user.prenom || profile?.prenom || 'Prénom'} {user.nom || profile?.nom || 'Nom'}</span>
                     </span>
-                    <span className="text-[10px] text-text-muted font-medium uppercase tracking-tighter">
-                      <span>{user.role}</span>
+                    <span className="text-[10px] text-text-muted font-bold uppercase tracking-tighter mt-1">
+                      <span>{user.role || profile?.role || 'Client'}</span>
                     </span>
                   </div>
                 </div>
@@ -93,12 +101,14 @@ export const Navbar: React.FC = () => {
               <div className="flex items-center gap-3">
                 <Link
                   to="/login"
+                  state={{ from: location.pathname }}
                   className="text-text-muted px-4 py-2 rounded-button text-sm font-bold hover:text-primary transition-colors"
                 >
                   Connexion
                 </Link>
                 <Link
                   to="/register"
+                  state={{ from: location.pathname }}
                   className="bg-primary text-white px-6 py-2 rounded-button text-sm font-bold hover:bg-indigo-700 transition-all shadow-sm active:scale-95"
                 >
                   S'inscrire

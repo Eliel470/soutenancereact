@@ -16,10 +16,8 @@ const Invoice: React.FC = () => {
     const fetchRes = async () => {
       if (!reservationId) return;
       try {
-        const res = await reservationService.getUserReservations(''); // This is a bit problematic as it gets all. 
-        // Better add a specific getReservationById service.
-        const found = res.find(r => r.id === reservationId);
-        setReservation(found || null);
+        const res = await reservationService.getReservationById(reservationId);
+        setReservation(res);
       } catch (err) {
         console.error(err);
       } finally {

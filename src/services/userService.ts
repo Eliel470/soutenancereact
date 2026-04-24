@@ -10,11 +10,23 @@ export const userService = {
     return api.put(`/admin/users/${userId}/role`, { role });
   },
 
-  async updateProfile(data: { nom: string; prenom: string; email: string; phone?: string }): Promise<void> {
+  async verifyUser(userId: string, status: 'verified' | 'rejected'): Promise<void> {
+    return api.put(`/admin/users/${userId}/verify`, { status });
+  },
+
+  async updateProfile(data: { nom: string; prenom: string; email: string; phone?: string; ifu?: string }): Promise<void> {
     return api.put('/auth/profile', data);
   },
 
   async updatePassword(data: { currentPassword: string; newPassword: string }): Promise<void> {
     return api.put('/auth/password', data);
+  },
+
+  async forgotPassword(email: string): Promise<{ message: string }> {
+    return api.post('/auth/forgot-password', { email });
+  },
+
+  async resetPassword(data: any): Promise<{ message: string }> {
+    return api.post('/auth/reset-password', data);
   }
 };

@@ -43,6 +43,7 @@ export const pool = {
     // SQLite Logic
     let sqliteSql = sql
       .replace(/NOW\(\)/g, "datetime('now')")
+      .replace(/DATE_SUB\(NOW\(\),\s*INTERVAL\s*1\s*HOUR\)/gi, "datetime('now', '-1 hour')")
       .replace(/UNSIGNED/g, "")
       .replace(/AUTO_INCREMENT/g, "AUTOINCREMENT")
       .replace(/DATEDIFF\(([^,]+),\s*([^)]+)\)/g, "(julianday($1) - julianday($2))")
@@ -51,7 +52,10 @@ export const pool = {
       .replace(/COLLATE=utf8mb4_unicode_ci/g, "");
 
     try {
-      if (sqliteSql.trim().toUpperCase().startsWith('SELECT')) {
+      const isRead = sqliteSql.trim().toUpperCase().startsWith('SELECT') || 
+                     sqliteSql.trim().toUpperCase().startsWith('PRAGMA') ||
+                     sqliteSql.trim().toUpperCase().startsWith('SHOW');
+      if (isRead) {
         const rows = sqliteDb.prepare(sqliteSql).all(...params);
         return [rows, null];
       } else {

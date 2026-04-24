@@ -2,6 +2,51 @@ import pool from './db.js';
 import mysql from 'mysql2/promise';
 
 export const initDatabase = async () => {
+  const migrateTable = async (tableName: string) => {
+    const isMySQL = (pool as any).type === 'mysql';
+    const [columns]: any = isMySQL 
+      ? await pool.execute(`SHOW COLUMNS FROM ${tableName}`)
+      : await pool.execute(`PRAGMA table_info(${tableName})`);
+    const columnNames = columns.map((c: any) => isMySQL ? c.Field : c.name);
+    
+    if (!columnNames.includes('image')) {
+      console.log(`⚡ Migration : Ajout de la colonne "image" à la table ${tableName}`);
+      await pool.execute(`ALTER TABLE ${tableName} ADD COLUMN image varchar(191) DEFAULT NULL`);
+    }
+    if (!columnNames.includes('images')) {
+      console.log(`⚡ Migration : Ajout de la colonne "images" à la table ${tableName}`);
+      await pool.execute(`ALTER TABLE ${tableName} ADD COLUMN images text DEFAULT NULL`);
+    }
+    if (tableName === 'users' && !columnNames.includes('ifu')) {
+      console.log('⚡ Migration : Ajout de la colonne "ifu" à la table users');
+      await pool.execute("ALTER TABLE users ADD COLUMN ifu varchar(50) DEFAULT NULL");
+    }
+    if (tableName === 'users' && !columnNames.includes('verification_status')) {
+      console.log('⚡ Migration : Ajout de la colonne "verification_status" à la table users');
+      const isMySQL = (pool as any).type === 'mysql';
+      const statusType = isMySQL 
+        ? "enum('pending','verified','rejected') NOT NULL DEFAULT 'verified'" 
+        : "text CHECK(verification_status IN ('pending','verified','rejected')) NOT NULL DEFAULT 'verified'";
+      await pool.execute(`ALTER TABLE users ADD COLUMN verification_status ${statusType}`);
+    }
+    if (tableName === 'users' && !columnNames.includes('kyc_doc')) {
+      console.log('⚡ Migration : Ajout de la colonne "kyc_doc" à la table users');
+      await pool.execute("ALTER TABLE users ADD COLUMN kyc_doc varchar(255) DEFAULT NULL");
+    }
+    if (tableName === 'users' && !columnNames.includes('kyc_doc_recto')) {
+      console.log('⚡ Migration : Ajout de la colonne "kyc_doc_recto" à la table users');
+      await pool.execute("ALTER TABLE users ADD COLUMN kyc_doc_recto varchar(255) DEFAULT NULL");
+    }
+    if (tableName === 'users' && !columnNames.includes('kyc_doc_verso')) {
+      console.log('⚡ Migration : Ajout de la colonne "kyc_doc_verso" à la table users');
+      await pool.execute("ALTER TABLE users ADD COLUMN kyc_doc_verso varchar(255) DEFAULT NULL");
+    }
+    if (tableName === 'hotels' && !columnNames.includes('stars')) {
+      console.log('⚡ Migration : Ajout de la colonne "stars" à la table hotels');
+      await pool.execute("ALTER TABLE hotels ADD COLUMN stars int DEFAULT 3");
+    }
+  };
+
   try {
     const isMySQL = (pool as any).type === 'mysql';
     
@@ -20,7 +65,7 @@ export const initDatabase = async () => {
 
     console.log(`⏳ Initialisation des tables (${isMySQL ? 'MySQL' : 'SQLite'})...`);
 
-    const schemaSuffix = isMySQL ? " ENGINE=MyISAM DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci" : "";
+    const schemaSuffix = isMySQL ? " ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci" : "";
     const idType = isMySQL ? "bigint UNSIGNED NOT NULL AUTO_INCREMENT" : "INTEGER PRIMARY KEY AUTOINCREMENT";
     const primaryKey = isMySQL ? ", PRIMARY KEY (id)" : "";
     const uniqueKey = (name: string, col: string) => isMySQL ? `, UNIQUE KEY ${name} (${col})` : `, UNIQUE(${col})`;
@@ -29,8 +74,17 @@ export const initDatabase = async () => {
       isMySQL ? `enum(${values.map(v => `'${v}'`).join(',')}) NOT NULL DEFAULT '${def}'` 
               : `text CHECK(${name} IN (${values.map(v => `'${v}'`).join(',')})) NOT NULL DEFAULT '${def}'`;
 
+    const createTable = async (name: string, sql: string) => {
+      try {
+        await pool.execute(sql);
+        console.log(`✅ Table "${name}" prête`);
+      } catch (err: any) {
+        console.error(`❌ Erreur table "${name}":`, err.message);
+      }
+    };
+
     // Users Table
-    await pool.execute(`
+    await createTable('users', `
       CREATE TABLE IF NOT EXISTS users (
         id ${idType},
         nom varchar(191) NOT NULL,
@@ -39,6 +93,11 @@ export const initDatabase = async () => {
         phone varchar(20) DEFAULT NULL,
         password varchar(191) NOT NULL,
         role ${enumType('role', ['admin','gerant','client'], 'client')},
+        ifu varchar(50) DEFAULT NULL,
+        kyc_doc varchar(255) DEFAULT NULL,
+        kyc_doc_recto varchar(255) DEFAULT NULL,
+        kyc_doc_verso varchar(255) DEFAULT NULL,
+        verification_status ${enumType('verification_status', ['pending', 'verified', 'rejected'], 'verified')},
         email_verified_at timestamp NULL DEFAULT NULL,
         remember_token varchar(100) DEFAULT NULL,
         created_at timestamp NULL DEFAULT NULL,
@@ -49,7 +108,7 @@ export const initDatabase = async () => {
     `);
 
     // Hotels Table
-    await pool.execute(`
+    await createTable('hotels', `
       CREATE TABLE IF NOT EXISTS hotels (
         id ${idType},
         nom varchar(191) NOT NULL,
@@ -65,11 +124,12 @@ export const initDatabase = async () => {
         updated_at timestamp NULL DEFAULT NULL
         ${primaryKey}
         ${indexKey('hotels_gerant_id_foreign', 'gerant_id')}
+        ${isMySQL ? ', CONSTRAINT hotels_gerant_id_fk FOREIGN KEY (gerant_id) REFERENCES users(id) ON DELETE CASCADE' : ''}
       )${schemaSuffix}
     `);
 
     // Chambres Table (Rooms)
-    await pool.execute(`
+    await createTable('chambres', `
       CREATE TABLE IF NOT EXISTS chambres (
         id ${idType},
         hotel_id ${isMySQL ? 'bigint UNSIGNED' : 'INTEGER'} NOT NULL,
@@ -80,16 +140,18 @@ export const initDatabase = async () => {
         statut ${enumType('statut', ['libre','occupée','maintenance'], 'libre')},
         description text,
         image varchar(191) DEFAULT NULL,
+        images text DEFAULT NULL,
         created_at timestamp NULL DEFAULT NULL,
         updated_at timestamp NULL DEFAULT NULL
         ${primaryKey}
-        ${uniqueKey('chambres_numero_unique', 'numero')}
+        ${uniqueKey('chambres_numero_unique', 'hotel_id, numero')}
         ${indexKey('chambres_hotel_id_foreign', 'hotel_id')}
+        ${isMySQL ? ', CONSTRAINT chambres_hotel_id_fk FOREIGN KEY (hotel_id) REFERENCES hotels(id) ON DELETE CASCADE' : ''}
       )${schemaSuffix}
     `);
 
     // Reservations Table
-    await pool.execute(`
+    await createTable('reservations', `
       CREATE TABLE IF NOT EXISTS reservations (
         id ${idType},
         user_id ${isMySQL ? 'bigint UNSIGNED' : 'INTEGER'} NOT NULL,
@@ -98,16 +160,20 @@ export const initDatabase = async () => {
         date_depart date NOT NULL,
         statut ${enumType('statut', ['en_attente','confirmee','annulee'], 'en_attente')},
         demande_speciale text,
+        prix_total decimal(10,2) DEFAULT NULL,
+        nb_personnes int DEFAULT 1,
         created_at timestamp NULL DEFAULT NULL,
         updated_at timestamp NULL DEFAULT NULL
         ${primaryKey}
         ${indexKey('reservations_user_id_foreign', 'user_id')}
         ${indexKey('reservations_chambre_id_foreign', 'chambre_id')}
+        ${isMySQL ? ', CONSTRAINT reservations_user_id_fk FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE' : ''}
+        ${isMySQL ? ', CONSTRAINT reservations_chambre_id_fk FOREIGN KEY (chambre_id) REFERENCES chambres(id) ON DELETE CASCADE' : ''}
       )${schemaSuffix}
     `);
 
     // Avis Table (Reviews)
-    await pool.execute(`
+    await createTable('avis', `
       CREATE TABLE IF NOT EXISTS avis (
         id ${idType},
         user_id ${isMySQL ? 'bigint UNSIGNED' : 'INTEGER'} NOT NULL,
@@ -120,33 +186,35 @@ export const initDatabase = async () => {
         ${primaryKey}
         ${indexKey('avis_user_id_foreign', 'user_id')}
         ${indexKey('avis_chambre_id_foreign', 'chambre_id')}
+        ${isMySQL ? ', CONSTRAINT avis_user_id_fk FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE' : ''}
+        ${isMySQL ? ', CONSTRAINT avis_chambre_id_fk FOREIGN KEY (chambre_id) REFERENCES chambres(id) ON DELETE CASCADE' : ''}
       )${schemaSuffix}
     `);
 
     // Cache Table
-    await pool.execute(`
+    await createTable('cache', `
       CREATE TABLE IF NOT EXISTS cache (
-        key varchar(191) NOT NULL,
+        \`key\` varchar(191) NOT NULL,
         value mediumtext NOT NULL,
         expiration bigint NOT NULL,
-        PRIMARY KEY (key)
+        PRIMARY KEY (\`key\`)
         ${indexKey('cache_expiration_index', 'expiration')}
       )${schemaSuffix}
     `);
 
     // Cache Locks Table
-    await pool.execute(`
+    await createTable('cache_locks', `
       CREATE TABLE IF NOT EXISTS cache_locks (
-        key varchar(191) NOT NULL,
+        \`key\` varchar(191) NOT NULL,
         owner varchar(191) NOT NULL,
         expiration bigint NOT NULL,
-        PRIMARY KEY (key)
+        PRIMARY KEY (\`key\`)
         ${indexKey('cache_locks_expiration_index', 'expiration')}
       )${schemaSuffix}
     `);
 
     // Failed Jobs Table
-    await pool.execute(`
+    await createTable('failed_jobs', `
       CREATE TABLE IF NOT EXISTS failed_jobs (
         id ${idType},
         uuid varchar(191) NOT NULL,
@@ -161,7 +229,7 @@ export const initDatabase = async () => {
     `);
 
     // Jobs Table
-    await pool.execute(`
+    await createTable('jobs', `
       CREATE TABLE IF NOT EXISTS jobs (
         id ${idType},
         queue varchar(191) NOT NULL,
@@ -176,7 +244,7 @@ export const initDatabase = async () => {
     `);
 
     // Job Batches Table
-    await pool.execute(`
+    await createTable('job_batches', `
       CREATE TABLE IF NOT EXISTS job_batches (
         id varchar(191) NOT NULL,
         name varchar(191) NOT NULL,
@@ -193,7 +261,7 @@ export const initDatabase = async () => {
     `);
 
     // Migrations Table
-    await pool.execute(`
+    await createTable('migrations', `
       CREATE TABLE IF NOT EXISTS migrations (
         id INTEGER PRIMARY KEY ${isMySQL ? 'AUTO_INCREMENT' : 'AUTOINCREMENT'},
         migration varchar(191) NOT NULL,
@@ -202,7 +270,7 @@ export const initDatabase = async () => {
     `);
 
     // Options Table
-    await pool.execute(`
+    await createTable('options', `
       CREATE TABLE IF NOT EXISTS options (
         id ${idType},
         nom varchar(255) NOT NULL,
@@ -214,13 +282,13 @@ export const initDatabase = async () => {
     `);
 
     // Paiements Table
-    await pool.execute(`
+    await createTable('paiements', `
       CREATE TABLE IF NOT EXISTS paiements (
         id ${idType},
         reservation_id ${isMySQL ? 'bigint UNSIGNED' : 'INTEGER'} NOT NULL,
         montant decimal(10,2) NOT NULL,
         methode ${enumType('methode', ['cash','mobile_money','carte'], 'cash')},
-        statut ${enumType('statut', ['en_attente','paye','echeoue'], 'en_attente')},
+        statut ${enumType('statut', ['en_attente','paye','echoue'], 'en_attente')},
         created_at timestamp NULL DEFAULT NULL,
         updated_at timestamp NULL DEFAULT NULL
         ${primaryKey}
@@ -229,7 +297,7 @@ export const initDatabase = async () => {
     `);
 
     // Password Reset Tokens Table
-    await pool.execute(`
+    await createTable('password_reset_tokens', `
       CREATE TABLE IF NOT EXISTS password_reset_tokens (
         email varchar(191) NOT NULL,
         token varchar(191) NOT NULL,
@@ -239,7 +307,7 @@ export const initDatabase = async () => {
     `);
 
     // Reservation Option Table
-    await pool.execute(`
+    await createTable('reservation_option', `
       CREATE TABLE IF NOT EXISTS reservation_option (
         reservation_id ${isMySQL ? 'bigint UNSIGNED' : 'INTEGER'} NOT NULL,
         option_id ${isMySQL ? 'bigint UNSIGNED' : 'INTEGER'} NOT NULL,
@@ -251,8 +319,13 @@ export const initDatabase = async () => {
       )${schemaSuffix}
     `);
 
+    // Migrations Sync
+    await migrateTable('users');
+    await migrateTable('hotels');
+    await migrateTable('chambres');
+
     // Sessions Table
-    await pool.execute(`
+    await createTable('sessions', `
       CREATE TABLE IF NOT EXISTS sessions (
         id varchar(191) NOT NULL,
         user_id ${isMySQL ? 'bigint UNSIGNED' : 'INTEGER'} DEFAULT NULL,

@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { useAuth } from '../contexts/AuthContext';
 import { useNavigate, Link, useLocation } from 'react-router-dom';
-import { Mail, Lock, Loader2, UserPlus, User, ChevronRight, Building2, UserCircle } from 'lucide-react';
+import { Mail, Lock, Loader2, UserPlus, User, ChevronRight, Building2, UserCircle, FileText, Upload, Phone } from 'lucide-react';
 import { motion } from 'motion/react';
 import { UserRole } from '../types';
 
@@ -11,12 +11,25 @@ const Register: React.FC = () => {
   const [password, setPassword] = useState('');
   const [nom, setNom] = useState('');
   const [prenom, setPrenom] = useState('');
+  const [phone, setPhone] = useState('');
+  const [ifu, setIfu] = useState('');
+  const [kycRecto, setKycRecto] = useState<File | null>(null);
+  const [kycVerso, setKycVerso] = useState<File | null>(null);
   const [role, setRole] = useState<UserRole>('client');
   const [isForcedRole, setIsForcedRole] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
-  const { register } = useAuth();
+  const { user, register } = useAuth();
   const navigate = useNavigate();
+
+  // Redirect if already logged in
+  useEffect(() => {
+    if (user) {
+      if (user.role === 'admin') navigate('/admin/dashboard');
+      else if (user.role === 'gerant') navigate('/gerant/dashboard');
+      else navigate('/');
+    }
+  }, [user, navigate]);
 
   useEffect(() => {
     const params = new URLSearchParams(location.search);
@@ -36,11 +49,21 @@ const Register: React.FC = () => {
       setError('Le mot de passe doit faire au moins 6 caractères.');
       return;
     }
+    if (role === 'gerant' && (!kycRecto || !kycVerso)) {
+      setError('Veuillez fournir le recto et le verso de votre pièce d\'identité.');
+      return;
+    }
     setLoading(true);
     setError('');
+    const from = (location.state as any)?.from || '/';
     try {
-      await register(nom, prenom, email, password, role);
-      navigate('/');
+      const newUser = await register(nom, prenom, email, password, role, ifu, kycRecto || undefined, kycVerso || undefined, phone);
+      
+      if (newUser.role === 'gerant') {
+        navigate('/gerant/dashboard');
+      } else {
+        navigate(from);
+      }
     } catch (err: any) {
       setError(err.message || 'Une erreur est survenue lors de l’inscription. Veuillez réessayer.');
       console.error(err);
@@ -130,6 +153,21 @@ const Register: React.FC = () => {
               </div>
 
               <div className="space-y-1.5 md:col-span-2">
+                <label className="text-[10px] font-black text-text-muted uppercase tracking-widest px-1">Téléphone</label>
+                <div className="relative group">
+                  <Phone className="absolute left-3 top-1/2 -translate-y-1/2 h-5 w-5 text-text-muted group-focus-within:text-primary transition-colors" />
+                  <input
+                    type="tel"
+                    required
+                    value={phone}
+                    onChange={(e) => setPhone(e.target.value)}
+                    className="w-full pl-11 pr-4 py-3 bg-gray-50 border border-border-base rounded-button focus:outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary transition-all text-sm font-medium"
+                    placeholder="+229 XX XX XX XX"
+                  />
+                </div>
+              </div>
+
+              <div className="space-y-1.5 md:col-span-2">
                 <label className="text-[10px] font-black text-text-muted uppercase tracking-widest px-1">Mot de passe</label>
                 <div className="relative group">
                   <Lock className="absolute left-3 top-1/2 -translate-y-1/2 h-5 w-5 text-text-muted group-focus-within:text-primary transition-colors" />
@@ -143,6 +181,92 @@ const Register: React.FC = () => {
                   />
                 </div>
               </div>
+
+              {role === 'gerant' && (
+                <div className="space-y-1.5 md:col-span-2">
+                  <label className="text-[10px] font-black text-text-muted uppercase tracking-widest px-1">Numéro IFU (Bénin)</label>
+                  <div className="relative group">
+                    <Building2 className="absolute left-3 top-1/2 -translate-y-1/2 h-5 w-5 text-text-muted group-focus-within:text-primary transition-colors" />
+                    <input
+                      type="text"
+                      required
+                      value={ifu}
+                      onChange={(e) => setIfu(e.target.value)}
+                      className="w-full pl-11 pr-4 py-3 bg-gray-50 border border-border-base rounded-button focus:outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary transition-all text-sm font-medium"
+                      placeholder="1234567890123"
+                    />
+                  </div>
+                  <p className="text-[10px] text-text-muted font-bold italic px-1">
+                    * Votre dossier sera vérifié par notre équipe avant activation.
+                  </p>
+                </div>
+              )}
+
+              {role === 'gerant' && (
+                <div className="space-y-4 md:col-span-2">
+                  <div className="space-y-1.5">
+                    <label className="text-[10px] font-black text-text-muted uppercase tracking-widest px-1">Pièce d'Identité - Recto</label>
+                    <div className="relative">
+                      <input
+                        type="file"
+                        id="kyc-recto-upload"
+                        accept="image/*,.pdf"
+                        onChange={(e) => setKycRecto(e.target.files?.[0] || null)}
+                        className="hidden"
+                      />
+                      <label 
+                        htmlFor="kyc-recto-upload"
+                        className={`w-full flex items-center gap-3 px-4 py-3 bg-gray-50 border-2 border-dashed rounded-xl cursor-pointer transition-all ${
+                          kycRecto ? 'border-primary bg-primary/5' : 'border-border-base hover:border-primary/50'
+                        }`}
+                      >
+                        <div className={`p-2 rounded-lg ${kycRecto ? 'bg-primary text-white' : 'bg-gray-100 text-text-muted'}`}>
+                          {kycRecto ? <FileText className="h-5 w-5" /> : <Upload className="h-5 w-5" />}
+                        </div>
+                        <div className="flex-1 min-w-0">
+                          <div className="text-xs font-black text-text-main truncate">
+                            {kycRecto ? kycRecto.name : 'Choisir le recto...'}
+                          </div>
+                          <div className="text-[10px] text-text-muted font-bold">
+                            {kycRecto ? `${(kycRecto.size / 1024 / 1024).toFixed(2)} MB` : 'Face avant de la carte'}
+                          </div>
+                        </div>
+                      </label>
+                    </div>
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <label className="text-[10px] font-black text-text-muted uppercase tracking-widest px-1">Pièce d'Identité - Verso</label>
+                    <div className="relative">
+                      <input
+                        type="file"
+                        id="kyc-verso-upload"
+                        accept="image/*,.pdf"
+                        onChange={(e) => setKycVerso(e.target.files?.[0] || null)}
+                        className="hidden"
+                      />
+                      <label 
+                        htmlFor="kyc-verso-upload"
+                        className={`w-full flex items-center gap-3 px-4 py-3 bg-gray-50 border-2 border-dashed rounded-xl cursor-pointer transition-all ${
+                          kycVerso ? 'border-primary bg-primary/5' : 'border-border-base hover:border-primary/50'
+                        }`}
+                      >
+                        <div className={`p-2 rounded-lg ${kycVerso ? 'bg-primary text-white' : 'bg-gray-100 text-text-muted'}`}>
+                          {kycVerso ? <FileText className="h-5 w-5" /> : <Upload className="h-5 w-5" />}
+                        </div>
+                        <div className="flex-1 min-w-0">
+                          <div className="text-xs font-black text-text-main truncate">
+                            {kycVerso ? kycVerso.name : 'Choisir le verso...'}
+                          </div>
+                          <div className="text-[10px] text-text-muted font-bold">
+                            {kycVerso ? `${(kycVerso.size / 1024 / 1024).toFixed(2)} MB` : 'Face arrière de la carte'}
+                          </div>
+                        </div>
+                      </label>
+                    </div>
+                  </div>
+                </div>
+              )}
 
               {!isForcedRole && (
                 <div className="md:col-span-2 space-y-3 pt-2">
@@ -195,7 +319,11 @@ const Register: React.FC = () => {
           <div className="mt-8 pt-8 border-t border-border-base text-center">
             <p className="text-sm text-text-muted font-medium">
               Déjà inscrit ?{' '}
-              <Link to="/login" className="text-primary font-bold hover:underline inline-flex items-center">
+              <Link 
+                to="/login" 
+                state={location.state}
+                className="text-primary font-bold hover:underline inline-flex items-center"
+              >
                 Se connecter <ChevronRight className="h-4 w-4" />
               </Link>
             </p>

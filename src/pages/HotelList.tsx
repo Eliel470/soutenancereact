@@ -1,7 +1,7 @@
 import React, { useEffect, useState, useCallback } from 'react';
 import { hotelService } from '../services/hotelService';
 import { Hotel } from '../types';
-import { Star, MapPin, Search, SlidersHorizontal, Calendar, X, Filter } from 'lucide-react';
+import { Star, MapPin, Search, SlidersHorizontal, Calendar, X, Filter, Bed, ArrowUpDown, XCircle, Navigation, Loader2 } from 'lucide-react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { formatPrice, getImageUrl } from '../lib/utils';
 import { motion, AnimatePresence } from 'motion/react';
@@ -18,16 +18,59 @@ const HotelList: React.FC = () => {
   const [maxPrice, setMaxPrice] = useState(searchParams.get('maxPrice') || '');
   const [checkin, setCheckin] = useState(searchParams.get('checkin') || '');
   const [checkout, setCheckout] = useState(searchParams.get('checkout') || '');
+  const [roomType, setRoomType] = useState(searchParams.get('roomType') || '');
+  const [stars, setStars] = useState(searchParams.get('stars') || '');
+  const [search, setSearch] = useState(searchParams.get('search') || '');
+  const [geoLoading, setGeoLoading] = useState(false);
+
+  const findNearMe = () => {
+    if (!navigator.geolocation) {
+      alert("La géo-localisation n'est pas supportée par votre navigateur.");
+      return;
+    }
+
+    setGeoLoading(true);
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        fetch(`https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${pos.coords.latitude}&lon=${pos.coords.longitude}`)
+          .then(res => res.json())
+          .then(data => {
+            const cityName = data.address.city || data.address.town || data.address.village || data.address.suburb || '';
+            if (cityName) {
+              setCity(cityName);
+              const newParams = Object.fromEntries(searchParams.entries());
+              newParams.city = cityName;
+              setSearchParams(newParams);
+            } else {
+              alert("Impossible de déterminer votre ville.");
+            }
+          })
+          .catch(err => {
+            console.error(err);
+            alert("Erreur lors de la récupération de la ville.");
+          })
+          .finally(() => setGeoLoading(false));
+      },
+      (err) => {
+        console.error(err);
+        alert("Accès à la position refusé ou impossible.");
+        setGeoLoading(false);
+      }
+    );
+  };
 
   const fetchHotels = useCallback(async () => {
     setLoading(true);
     try {
       const params = {
         city: searchParams.get('city') || undefined,
+        search: searchParams.get('search') || undefined,
         minPrice: searchParams.get('minPrice') ? Number(searchParams.get('minPrice')) : undefined,
         maxPrice: searchParams.get('maxPrice') ? Number(searchParams.get('maxPrice')) : undefined,
         checkin: searchParams.get('checkin') || undefined,
         checkout: searchParams.get('checkout') || undefined,
+        roomType: searchParams.get('roomType') || undefined,
+        stars: searchParams.get('stars') ? Number(searchParams.get('stars')) : undefined,
       };
       const data = await hotelService.getHotels(params);
       setHotels(data);
@@ -46,32 +89,62 @@ const HotelList: React.FC = () => {
     if (e) e.preventDefault();
     const newParams: any = {};
     if (city) newParams.city = city;
+    if (search) newParams.search = search;
     if (minPrice) newParams.minPrice = minPrice;
     if (maxPrice) newParams.maxPrice = maxPrice;
     if (checkin) newParams.checkin = checkin;
     if (checkout) newParams.checkout = checkout;
+    if (roomType) newParams.roomType = roomType;
+    if (stars) newParams.stars = stars;
     setSearchParams(newParams);
     setShowFilters(false);
   };
 
   const resetFilters = () => {
     setCity('');
+    setSearch('');
     setMinPrice('');
     setMaxPrice('');
     setCheckin('');
     setCheckout('');
+    setRoomType('');
+    setStars('');
     setSearchParams({});
   };
 
+  const activeFiltersCount = [city, search, minPrice, maxPrice, checkin, checkout, roomType, stars].filter(Boolean).length;
+
   if (loading && hotels.length === 0) {
     return (
-      <div className="max-w-7xl mx-auto px-4 py-20">
-        <div className="grid md:grid-cols-3 gap-8">
-          {[1, 2, 3].map(i => (
-            <div key={i} className="animate-pulse space-y-4">
-              <div className="bg-gray-200 h-64 rounded-3xl" />
-              <div className="h-6 bg-gray-200 w-3/4 rounded" />
-              <div className="h-4 bg-gray-200 w-1/2 rounded" />
+      <div className="max-w-7xl mx-auto px-4 py-20 space-y-12">
+        <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-6">
+          <div className="space-y-4 w-64">
+            <div className="h-8 bg-gray-200 rounded-xl animate-pulse" />
+            <div className="h-4 bg-gray-200 rounded-lg animate-pulse w-32" />
+          </div>
+          <div className="flex gap-3 w-full md:w-auto">
+            <div className="h-12 bg-gray-200 rounded-2xl animate-pulse w-80" />
+            <div className="h-12 bg-gray-200 rounded-2xl animate-pulse w-24" />
+          </div>
+        </div>
+        <div className="grid md:grid-cols-2 lg:grid-cols-3 gap-10">
+          {[1, 2, 3, 4, 5, 6].map(i => (
+            <div key={i} className="bg-white rounded-[2.5rem] overflow-hidden border border-border-base flex flex-col">
+              <div className="h-64 bg-gray-200 animate-pulse" />
+              <div className="p-10 space-y-6 flex-grow">
+                <div className="space-y-4">
+                  <div className="h-3 bg-gray-200 rounded-full animate-pulse w-24" />
+                  <div className="h-6 bg-gray-200 rounded-xl animate-pulse w-3/4" />
+                  <div className="space-y-2">
+                    <div className="h-4 bg-gray-200 rounded-lg animate-pulse" />
+                    <div className="h-4 bg-gray-200 rounded-lg animate-pulse" />
+                  </div>
+                </div>
+                <div className="pt-8 border-t border-border-base/50 flex justify-between">
+                  <div className="h-8 bg-gray-200 rounded-lg animate-pulse w-24" />
+                  <div className="h-10 bg-gray-200 rounded-xl animate-pulse w-32" />
+                </div>
+              </div>
             </div>
           ))}
         </div>
@@ -92,25 +165,40 @@ const HotelList: React.FC = () => {
           </p>
         </div>
         
-        <div className="flex gap-3 w-full md:w-auto">
+        <div className="flex gap-2 w-full md:w-auto">
+          <button 
+            type="button"
+            onClick={findNearMe}
+            disabled={geoLoading}
+            className="p-3 bg-white border border-border-base rounded-2xl text-text-muted hover:border-primary hover:text-primary transition-all active:scale-95 disabled:opacity-50 group relative overflow-hidden"
+            title="Trouver les hôtels près de chez moi"
+          >
+            {geoLoading ? <Loader2 className="h-5 w-5 animate-spin" /> : <Navigation className="h-5 w-5" />}
+          </button>
+          
           <form onSubmit={applyFilters} className="relative flex-grow md:w-80 group">
             <Search className="absolute left-4 top-1/2 -translate-y-1/2 h-4 w-4 text-text-muted group-focus-within:text-primary transition-colors" />
             <input 
               type="text" 
-              placeholder="Rechercher une ville..." 
-              value={city}
-              onChange={(e) => setCity(e.target.value)}
+              placeholder="Rechercher par nom d'hôtel..." 
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
               className="w-full pl-11 pr-4 py-3 bg-white border border-border-base rounded-2xl text-sm font-bold focus:ring-2 focus:ring-primary/10 outline-none transition-all shadow-sm"
             />
           </form>
           <button 
             onClick={() => setShowFilters(!showFilters)}
-            className={`p-3 rounded-2xl border transition-all flex items-center gap-2 font-bold text-xs uppercase tracking-widest ${
+            className={`p-3 rounded-2xl border transition-all flex items-center gap-2 font-bold text-xs uppercase tracking-widest relative ${
               showFilters ? 'bg-primary border-primary text-white shadow-xl shadow-primary/20' : 'bg-white border-border-base text-text-muted hover:border-primary/40'
             }`}
           >
             <SlidersHorizontal className="h-4 w-4" />
             <span className="hidden sm:inline">Filtres</span>
+            {activeFiltersCount > 0 && (
+              <span className="absolute -top-2 -right-2 w-5 h-5 bg-red-500 text-white text-[10px] flex items-center justify-center rounded-full animate-in zoom-in border-2 border-white">
+                {activeFiltersCount}
+              </span>
+            )}
           </button>
         </div>
       </div>
@@ -125,8 +213,23 @@ const HotelList: React.FC = () => {
             className="overflow-hidden bg-white border border-border-base rounded-[2.5rem] shadow-xl shadow-gray-100"
           >
             <div className="p-10 grid sm:grid-cols-2 lg:grid-cols-4 gap-8">
-              {/* Dates */}
+              {/* Destination */}
               <div className="space-y-3">
+                <label className="text-[10px] font-black text-text-muted uppercase tracking-widest px-1">Ville</label>
+                <div className="relative">
+                  <MapPin className="absolute left-4 top-1/2 -translate-y-1/2 h-4 w-4 text-text-muted" />
+                  <input 
+                    type="text" 
+                    placeholder="Toutes les villes" 
+                    value={city}
+                    onChange={(e) => setCity(e.target.value)}
+                    className="w-full pl-11 pr-4 py-3 bg-bg-base border border-border-base rounded-xl text-sm font-bold outline-none focus:border-primary transition-colors"
+                  />
+                </div>
+              </div>
+
+              {/* Dates */}
+              <div className="space-y-3 lg:col-span-1">
                 <label className="text-[10px] font-black text-text-muted uppercase tracking-widest px-1 flex items-center gap-2">
                   <Calendar className="h-3 w-3" /> Dates de séjour
                 </label>
@@ -174,19 +277,64 @@ const HotelList: React.FC = () => {
                 </div>
               </div>
 
-              {/* Actions */}
-              <div className="flex items-end gap-3 lg:col-span-1">
-                <button 
-                  onClick={resetFilters}
-                  className="flex-1 py-3 border border-border-base text-text-muted rounded-xl text-[10px] font-black uppercase tracking-widest hover:bg-gray-50 transition-all font-sans"
-                >
-                  Reset
-                </button>
+              {/* Stars & Room Type */}
+              <div className="space-y-6">
+                <div className="space-y-3">
+                  <label className="text-[10px] font-black text-text-muted uppercase tracking-widest px-1 text-primary flex items-center gap-2">
+                    <Star className="h-3 w-3 fill-primary" /> Catégorie
+                  </label>
+                  <div className="flex gap-2">
+                    {[1, 2, 3, 4, 5].map(s => (
+                      <button
+                        key={s}
+                        onClick={() => setStars(stars === String(s) ? '' : String(s))}
+                        className={`w-10 h-10 rounded-xl border flex flex-col items-center justify-center transition-all ${
+                          stars === String(s) ? 'bg-amber-500 border-amber-500 text-white shadow-lg shadow-amber-500/20' : 'bg-bg-base border-border-base text-text-muted hover:border-amber-500'
+                        }`}
+                      >
+                        <span className="text-[10px] font-black leading-none">{s}</span>
+                        <Star className={`h-2.5 w-2.5 ${stars === String(s) ? 'fill-current' : ''}`} />
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="space-y-3">
+                  <label className="text-[10px] font-black text-text-muted uppercase tracking-widest px-1">Type de Chambre</label>
+                  <div className="relative group">
+                    <Bed className="absolute left-4 top-1/2 -translate-y-1/2 h-4 w-4 text-text-muted group-focus-within:text-primary transition-colors" />
+                    <select
+                      value={roomType}
+                      onChange={(e) => setRoomType(e.target.value)}
+                      className="w-full pl-11 pr-10 py-3 bg-bg-base border border-border-base rounded-xl text-sm font-bold outline-none focus:border-primary transition-colors appearance-none cursor-pointer"
+                    >
+                      <option value="">Tous les types</option>
+                      <option value="Standard">Standard</option>
+                      <option value="Double">Double</option>
+                      <option value="Suite Junior">Suite Junior</option>
+                      <option value="Suite Royale">Suite Royale</option>
+                      <option value="Hôtel Case (Bénin)">Hôtel Case (Bénin)</option>
+                    </select>
+                    <ArrowUpDown className="absolute right-4 top-1/2 -translate-y-1/2 h-3 w-3 text-text-muted pointer-events-none" />
+                  </div>
+                </div>
+              </div>
+
+              {/* Apply/Reset Actions - FULL WIDTH BOTTOM */}
+              <div className="flex items-center gap-4 pt-8 lg:col-span-4 border-t border-border-base">
                 <button 
                   onClick={() => applyFilters()}
-                  className="flex-1 py-3 bg-text-main text-white rounded-xl text-[10px] font-black uppercase tracking-widest hover:bg-primary transition-all shadow-lg active:scale-95"
+                  className="flex-grow bg-primary text-white py-4 rounded-2xl text-xs font-black uppercase tracking-widest hover:bg-indigo-700 transition-all shadow-xl shadow-indigo-900/10 active:scale-[0.98] flex items-center justify-center gap-2 group"
                 >
-                  Appliquer
+                  <Search className="h-4 w-4 transition-transform group-hover:scale-110" />
+                  Afficher les résultats
+                </button>
+                <button 
+                  onClick={resetFilters}
+                  className="flex items-center gap-2 px-8 py-4 bg-gray-100 text-text-muted hover:bg-gray-200 rounded-2xl text-xs font-black uppercase tracking-widest transition-all hover:text-text-main"
+                >
+                  <XCircle className="h-4 w-4" />
+                  Effacer
                 </button>
               </div>
             </div>
@@ -195,109 +343,91 @@ const HotelList: React.FC = () => {
       </AnimatePresence>
 
       {/* Grid */}
-      {loading ? (
-        <div className="flex flex-col items-center justify-center py-24 space-y-4">
-           <Loader2 className="h-8 w-8 animate-spin text-primary" />
-           <p className="text-xs font-bold text-text-muted uppercase tracking-widest">Calcul des disponibilités...</p>
-        </div>
-      ) : hotels.length === 0 ? (
-        <div className="text-center py-24 bg-white rounded-[3rem] border border-border-base border-dashed space-y-4">
-          <div className="bg-gray-50 w-20 h-20 rounded-full flex items-center justify-center mx-auto text-text-muted opacity-30 shadow-inner">
-            <Filter className="h-10 w-10" />
+      <div className="relative">
+        {loading && (
+          <div className="absolute inset-0 bg-white/40 backdrop-blur-[2px] z-10 flex items-center justify-center rounded-[3rem] min-h-[300px]">
+            <div className="bg-white p-6 rounded-full shadow-2xl flex items-center gap-3 border border-border-base">
+              <Loader2 className="h-6 w-6 animate-spin text-primary" />
+              <span className="text-xs font-black uppercase tracking-widest text-text-main">Calcul des disponibilités...</span>
+            </div>
           </div>
-          <div className="space-y-1">
-            <h2 className="text-xl font-bold text-text-main">Aucune correspondance</h2>
-            <p className="text-sm text-text-muted max-w-sm mx-auto">Nous n'avons trouvé aucun hôtel répondant à vos critères de recherche. Essayez d'ajuster vos filtres.</p>
+        )}
+        
+        {hotels.length === 0 && !loading ? (
+          <div className="text-center py-24 bg-white rounded-[3rem] border border-border-base border-dashed space-y-4">
+            <div className="bg-gray-50 w-20 h-20 rounded-full flex items-center justify-center mx-auto text-text-muted opacity-30 shadow-inner">
+              <Filter className="h-10 w-10" />
+            </div>
+            <div className="space-y-1">
+              <h2 className="text-xl font-bold text-text-main">Aucune correspondance</h2>
+              <p className="text-sm text-text-muted max-w-sm mx-auto">Nous n'avons trouvé aucun hôtel répondant à vos critères de recherche. Essayez d'ajuster vos filtres.</p>
+            </div>
+            <button onClick={resetFilters} className="inline-block text-primary font-black text-[10px] uppercase tracking-widest hover:underline pt-4 transition-all">Effacer tous les filtres</button>
           </div>
-          <button onClick={resetFilters} className="inline-block text-primary font-black text-[10px] uppercase tracking-widest hover:underline pt-4 transition-all">Effacer tous les filtres</button>
-        </div>
-      ) : (
-        <div className="grid md:grid-cols-2 lg:grid-cols-3 gap-10">
-          {hotels.map((hotel, index) => (
-            <motion.div
-              key={hotel.id}
-              initial={{ opacity: 0, y: 15 }}
-              animate={{ opacity: 1, y: 0 }}
-              transition={{ delay: index * 0.05 }}
-              className="group bg-white rounded-[2.5rem] overflow-hidden border border-border-base shadow-sm hover:shadow-2xl hover:shadow-primary/5 transition-all duration-500 flex flex-col"
-            >
-              <div className="relative h-64 overflow-hidden bg-gray-100">
-                <img 
-                  src={getImageUrl(hotel.image, `https://picsum.photos/seed/hotel-${hotel.id}/1000/800`)} 
-                  className="w-full h-full object-cover transition-transform duration-700 group-hover:scale-105"
-                  alt={hotel.nom}
-                  referrerPolicy="no-referrer"
-                />
-                <div className="absolute top-5 left-5">
-                  <div className="bg-white/90 backdrop-blur shadow-sm px-3 py-1.5 rounded-full flex items-center gap-2 font-black text-[9px] uppercase tracking-widest">
-                    <Star className="h-3.5 w-3.5 text-amber-500 fill-amber-500" />
-                    <span>{hotel.avg_rating ? hotel.avg_rating.toFixed(1) : (hotel.stars || 4)} {hotel.total_reviews ? `(${hotel.total_reviews})` : 'Stars'}</span>
+        ) : (
+          <div className="grid md:grid-cols-2 lg:grid-cols-3 gap-10">
+            {hotels.map((hotel, index) => (
+              <motion.div
+                key={hotel.id}
+                initial={{ opacity: 0, y: 15 }}
+                animate={{ opacity: 1, y: 0 }}
+                transition={{ delay: index * 0.05 }}
+                className="group bg-white rounded-[2.5rem] overflow-hidden border border-border-base shadow-sm hover:shadow-2xl hover:shadow-primary/5 transition-all duration-500 flex flex-col"
+              >
+                <div className="relative h-64 overflow-hidden bg-gray-100">
+                  <img 
+                    src={getImageUrl(hotel.image, `https://picsum.photos/seed/hotel-${hotel.id}/1000/800`)} 
+                    className="w-full h-full object-cover transition-transform duration-700 group-hover:scale-105"
+                    alt={hotel.nom}
+                    referrerPolicy="no-referrer"
+                  />
+                  <div className="absolute top-5 left-5">
+                    <div className="bg-white/90 backdrop-blur shadow-sm px-3 py-1.5 rounded-full flex items-center gap-2 font-black text-[9px] uppercase tracking-widest">
+                      <Star className="h-3.5 w-3.5 text-amber-500 fill-amber-500" />
+                      <span>{hotel.avg_rating ? hotel.avg_rating.toFixed(1) : (hotel.stars || 4)} {hotel.total_reviews ? `(${hotel.total_reviews})` : 'Stars'}</span>
+                    </div>
+                  </div>
+                  <div className="absolute top-5 right-5">
+                     <div className="bg-primary/90 backdrop-blur shadow-sm px-4 py-1.5 rounded-full text-white font-black text-[9px] uppercase tracking-widest">
+                       {hotels.length > 5 ? 'Populaire' : 'Nouveau'}
+                     </div>
                   </div>
                 </div>
-                <div className="absolute top-5 right-5">
-                   <div className="bg-primary/90 backdrop-blur shadow-sm px-4 py-1.5 rounded-full text-white font-black text-[9px] uppercase tracking-widest">
-                     {hotels.length > 5 ? 'Populaire' : 'Nouveau'}
-                   </div>
-                </div>
-              </div>
-              
-              <div className="p-10 space-y-6 flex-grow flex flex-col justify-between">
-                <div className="space-y-4">
-                  <div className="flex items-center gap-2 text-primary font-black text-[9px] uppercase tracking-[0.2em]">
-                    <MapPin className="h-3.5 w-3.5" />
-                    {hotel.adresse.split(',')[0]}
+                
+                <div className="p-10 space-y-6 flex-grow flex flex-col justify-between">
+                  <div className="space-y-4">
+                    <div className="flex items-center gap-2 text-primary font-black text-[9px] uppercase tracking-[0.2em]">
+                      <MapPin className="h-3.5 w-3.5" />
+                      {hotel.adresse.split(',')[0]}
+                    </div>
+                    <h3 className="text-2xl font-black text-text-main tracking-tighter leading-none group-hover:text-primary transition-colors">
+                      {hotel.nom}
+                    </h3>
+                    <p className="text-text-muted text-sm font-medium leading-relaxed line-clamp-3 pt-2 italic">
+                      "{hotel.description.length > 100 ? `${hotel.description.substring(0, 100)}...` : hotel.description}"
+                    </p>
                   </div>
-                  <h3 className="text-2xl font-black text-text-main tracking-tighter leading-none group-hover:text-primary transition-colors">
-                    {hotel.nom}
-                  </h3>
-                  <p className="text-text-muted text-sm font-medium leading-relaxed line-clamp-3 pt-2 italic">
-                    "{hotel.description.length > 100 ? `${hotel.description.substring(0, 100)}...` : hotel.description}"
-                  </p>
+  
+                  <div className="pt-8 flex items-end justify-between border-t border-border-base/50">
+                     <div className="space-y-0.5">
+                       <span className="block text-[9px] text-text-muted font-black uppercase tracking-widest">Dès</span>
+                       <span className="text-2xl font-black text-primary leading-none">{formatPrice(hotel.starting_price || 0)}</span>
+                     </div>
+                     <Link 
+                      to={`/hotels/${hotel.id}${checkin && checkout ? `?checkin=${checkin}&checkout=${checkout}` : ''}`} 
+                      className="bg-text-main text-white px-8 py-3.5 rounded-button font-black text-[10px] uppercase tracking-widest hover:bg-primary transition-all shadow-xl shadow-gray-200 active:scale-95"
+                     >
+                       Réserver
+                     </Link>
+                  </div>
                 </div>
-
-                <div className="pt-8 flex items-end justify-between border-t border-border-base/50">
-                   <div className="space-y-0.5">
-                     <span className="block text-[9px] text-text-muted font-black uppercase tracking-widest">Dès</span>
-                     <span className="text-2xl font-black text-primary leading-none">{formatPrice(hotel.starting_price || 0)}</span>
-                   </div>
-                   <Link 
-                    to={`/hotels/${hotel.id}${checkin && checkout ? `?checkin=${checkin}&checkout=${checkout}` : ''}`} 
-                    className="bg-text-main text-white px-8 py-3.5 rounded-button font-black text-[10px] uppercase tracking-widest hover:bg-primary transition-all shadow-xl shadow-gray-200 active:scale-95"
-                   >
-                     Réserver
-                   </Link>
-                </div>
-              </div>
-            </motion.div>
-          ))}
-        </div>
-      )}
+              </motion.div>
+            ))}
+          </div>
+        )}
+      </div>
     </div>
   );
 };
-
-const Loader2: React.FC<{ className?: string }> = ({ className }) => (
-  <svg 
-    className={className} 
-    xmlns="http://www.w3.org/2000/svg" 
-    width="24" 
-    height="24" 
-    viewBox="0 0 24 24" 
-    fill="none" 
-    stroke="currentColor" 
-    strokeWidth="2" 
-    strokeLinecap="round" 
-    strokeLinejoin="round"
-  >
-    <path d="M12 2v4" />
-    <path d="m16.2 7.8 2.9-2.9" />
-    <path d="M18 12h4" />
-    <path d="m16.2 16.2 2.9 2.9" />
-    <path d="M12 18v4" />
-    <path d="m4.9 19.1 2.9-2.9" />
-    <path d="M2 12h4" />
-    <path d="m4.9 4.9 2.9 2.9" />
-  </svg>
-);
 
 export default HotelList;

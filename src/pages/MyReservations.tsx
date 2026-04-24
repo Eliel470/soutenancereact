@@ -14,7 +14,8 @@ import {
   AlertCircle,
   MessageSquare,
   Send,
-  X
+  X,
+  ShieldCheck
 } from 'lucide-react';
 import { format, differenceInDays } from 'date-fns';
 import { fr } from 'date-fns/locale';
@@ -90,10 +91,52 @@ const MyReservations: React.FC = () => {
   };
 
   const calculateTotal = (res: Reservation) => {
-    if (!res.chambre_prix) return 0;
-    const days = differenceInDays(new Date(res.date_depart), new Date(res.date_arrivee));
-    const totalDays = days <= 0 ? 1 : days;
-    return totalDays * res.chambre_prix;
+    return res.prix_total || 0;
+  };
+
+  const getStatusConfig = (status: string) => {
+    switch (status) {
+      case 'confirmee':
+        return { 
+          icon: CheckCircle2, 
+          color: 'text-emerald-600', 
+          bg: 'bg-emerald-50', 
+          border: 'border-emerald-100',
+          label: 'Séjour Confirmé'
+        };
+      case 'annulee':
+        return { 
+          icon: XCircle, 
+          color: 'text-red-600', 
+          bg: 'bg-red-50', 
+          border: 'border-red-100',
+          label: 'Annulée'
+        };
+      case 'en_attente':
+        return { 
+          icon: Clock, 
+          color: 'text-amber-600', 
+          bg: 'bg-amber-50', 
+          border: 'border-amber-100',
+          label: 'En attente'
+        };
+      case 'terminee':
+        return { 
+          icon: ShieldCheck, 
+          color: 'text-indigo-600', 
+          bg: 'bg-indigo-50', 
+          border: 'border-indigo-100',
+          label: 'Séjour Terminé'
+        };
+      default:
+        return { 
+          icon: Clock, 
+          color: 'text-gray-600', 
+          bg: 'bg-gray-50', 
+          border: 'border-gray-100',
+          label: status
+        };
+    }
   };
 
   const isStayFinished = (dateDepart: string) => {
@@ -298,15 +341,16 @@ const MyReservations: React.FC = () => {
                   <div className="space-y-2">
                     <div className="flex items-center gap-2">
                       <h3 className="text-3xl font-black text-text-main tracking-tighter">{res.hotel_nom}</h3>
-                      <div className={`flex items-center gap-1.5 px-3 py-1 rounded-full text-[9px] font-black uppercase tracking-widest ${
-                        res.statut === 'confirmee' ? 'bg-emerald-50 text-emerald-600 border border-emerald-100' :
-                        res.statut === 'annulee' ? 'bg-red-50 text-red-600 border border-red-100' :
-                        'bg-amber-50 text-amber-600 border border-amber-100'
-                      }`}>
-                        {res.statut === 'confirmee' ? <CheckCircle2 className="h-3 w-3" /> : 
-                         res.statut === 'annulee' ? <XCircle className="h-3 w-3" /> : <Clock className="h-3 w-3" />}
-                        {res.statut}
-                      </div>
+                      {(() => {
+                        const config = getStatusConfig(res.statut);
+                        const StatusIcon = config.icon;
+                        return (
+                          <div className={`flex items-center gap-1.5 px-3 py-1 rounded-full text-[9px] font-black uppercase tracking-widest ${config.bg} ${config.color} border ${config.border}`}>
+                            <StatusIcon className="h-3 w-3" />
+                            {config.label}
+                          </div>
+                        );
+                      })()}
                     </div>
                     <p className="text-primary font-black text-xs uppercase tracking-widest flex items-center gap-1.5">
                       <Star className="h-3 w-3 fill-primary" /> {res.chambre_type}

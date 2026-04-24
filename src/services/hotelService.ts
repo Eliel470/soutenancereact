@@ -7,7 +7,10 @@ export const hotelService = {
     minPrice?: number; 
     maxPrice?: number; 
     checkin?: string; 
-    checkout?: string 
+    checkout?: string;
+    roomType?: string;
+    stars?: number;
+    search?: string;
   }): Promise<Hotel[]> {
     let url = '/hotels';
     if (params) {
@@ -35,11 +38,16 @@ export const hotelService = {
     }
   },
 
-  async getRooms(hotelId: string, checkin?: string, checkout?: string): Promise<Room[]> {
+  async getRooms(hotelId: string, params?: { checkin?: string, checkout?: string, all?: boolean }): Promise<Room[]> {
     let url = `/hotels/${hotelId}/rooms`;
-    if (checkin && checkout) {
-      url += `?checkin=${checkin}&checkout=${checkout}`;
-    }
+    const searchParams = new URLSearchParams();
+    if (params?.checkin) searchParams.append('checkin', params.checkin);
+    if (params?.checkout) searchParams.append('checkout', params.checkout);
+    if (params?.all) searchParams.append('all', 'true');
+    
+    const qs = searchParams.toString();
+    if (qs) url += `?${qs}`;
+    
     return api.get(url);
   },
 

@@ -17,14 +17,19 @@ import {
   EyeOff,
   CheckCircle,
   Loader2,
-  CalendarDays
+  CalendarDays,
+  FileText,
+  Download,
+  ExternalLink
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 import { formatPrice, getImageUrl } from '../lib/utils';
 import { Link } from 'react-router-dom';
 import { format, parseISO } from 'date-fns';
 import { fr } from 'date-fns/locale';
+import { useLocation } from 'react-router-dom';
 import ConfirmationModal from '../components/common/ConfirmationModal';
+import { toast } from 'react-hot-toast';
 import { 
   BarChart, 
   Bar, 
@@ -47,21 +52,63 @@ const AdminDashboard: React.FC = () => {
   const [stats, setStats] = useState<any>(null);
 
   // User Role confirmation state
-  const [roleConfirm, setRoleConfirm] = useState<{
+  const [roleModal, setRoleModal] = useState<{
     isOpen: boolean;
     userId: string;
-    nextRole: UserRole;
+    userName: string;
+    currentRole: UserRole;
+    selectedRole: UserRole;
     isLoading: boolean;
   }>({
     isOpen: false,
     userId: '',
-    nextRole: 'client',
+    userName: '',
+    currentRole: 'client',
+    selectedRole: 'client',
     isLoading: false
   });
 
   const [monthlyStats, setMonthlyStats] = useState<any[]>([]);
   const [distributionData, setDistributionData] = useState<any>(null);
   const [loading, setLoading] = useState(true);
+  const location = useLocation();
+
+  // Verification Modal state
+  const [verifyModal, setVerifyModal] = useState<{
+    isOpen: boolean;
+    user: UserProfile | null;
+    isLoading: boolean;
+    processingId: string | null;
+  }>({
+    isOpen: false,
+    user: null,
+    isLoading: false,
+    processingId: null
+  });
+
+  // User details view modal
+  const [viewingUser, setViewingUser] = useState<UserProfile | null>(null);
+
+  // KYC Preview Modal
+  const [kycPreview, setKycPreview] = useState<{
+    isOpen: boolean;
+    url: string;
+    title: string;
+  }>({
+    isOpen: false,
+    url: '',
+    title: ''
+  });
+
+  useEffect(() => {
+    if (location.hash) {
+      const id = location.hash.substring(1);
+      const element = document.getElementById(id);
+      if (element) {
+        element.scrollIntoView({ behavior: 'smooth' });
+      }
+    }
+  }, [location.hash]);
 
   // Moderation Modal
   const [isModModalOpen, setIsModModalOpen] = useState(false);
@@ -95,27 +142,142 @@ const AdminDashboard: React.FC = () => {
     fetchData();
   }, []);
 
-  const handleUpdateRole = (userId: string, currentRole: UserRole) => {
-    const roles: UserRole[] = ['admin', 'gerant', 'client'];
-    const nextRole = roles[(roles.indexOf(currentRole) + 1) % roles.length];
-    
-    setRoleConfirm({
+  const handleUpdateRole = (user: UserProfile) => {
+    setRoleModal({
       isOpen: true,
-      userId,
-      nextRole,
+      userId: user.id,
+      userName: `${user.prenom} ${user.nom}`,
+      currentRole: user.role,
+      selectedRole: user.role, // Default to current role
       isLoading: false
     });
   };
 
   const confirmUpdateRole = async () => {
+    if (roleModal.selectedRole === roleModal.currentRole) {
+      setRoleModal(prev => ({ ...prev, isOpen: false }));
+      return;
+    }
+
     try {
-      setRoleConfirm(prev => ({ ...prev, isLoading: true }));
-      await userService.updateUserRole(roleConfirm.userId, roleConfirm.nextRole);
+      setRoleModal(prev => ({ ...prev, isLoading: true }));
+      await userService.updateUserRole(roleModal.userId, roleModal.selectedRole);
       await fetchData();
-      setRoleConfirm(prev => ({ ...prev, isOpen: false, isLoading: false }));
+      toast.success("Rôle mis à jour");
+      setRoleModal(prev => ({ ...prev, isOpen: false, isLoading: false }));
     } catch (err) {
       console.error(err);
-      setRoleConfirm(prev => ({ ...prev, isLoading: false }));
+      toast.error("Échec de la mise à jour");
+      setRoleModal(prev => ({ ...prev, isLoading: false }));
+    }
+  };
+
+  const handleVerifyUser = async (userId: string, status: 'verified' | 'rejected') => {
+    try {
+      setVerifyModal(prev => ({ ...prev, isLoading: true, processingId: userId }));
+      await userService.verifyUser(userId, status);
+      await fetchData();
+      toast.success(status === 'verified' ? "Partenaire approuvé !" : "Partenaire rejeté");
+      setVerifyModal({ isOpen: false, user: null, isLoading: false, processingId: null });
+      if (viewingUser?.id === userId) setViewingUser(null);
+    } catch (err) {
+      console.error(err);
+      toast.error("Erreur lors de la validation");
+      setVerifyModal(prev => ({ ...prev, isLoading: false, processingId: null }));
+    }
+  };
+
+  const exportUserProfilePDF = async (user: UserProfile) => {
+    try {
+      const { jsPDF } = await import('jspdf');
+      const doc = new jsPDF();
+      
+      // Helper function to load image as base64
+      const getBase64ImageFromURL = (url: string): Promise<string> => {
+        return new Promise((resolve, reject) => {
+          const img = new Image();
+          img.setAttribute('crossOrigin', 'anonymous');
+          img.onload = () => {
+            const canvas = document.createElement('canvas');
+            canvas.width = img.width;
+            canvas.height = img.height;
+            const ctx = canvas.getContext('2d');
+            ctx?.drawImage(img, 0, 0);
+            const dataURL = canvas.toDataURL('image/jpeg');
+            resolve(dataURL);
+          };
+          img.onerror = (error) => reject(error);
+          img.src = url;
+        });
+      };
+
+      // Header
+      doc.setFillColor(79, 70, 229);
+      doc.rect(0, 0, 210, 40, 'F');
+      
+      doc.setTextColor(255, 255, 255);
+      doc.setFontSize(22);
+      doc.text("DOSSIER PARTENAIRE - GUESTHOUSE", 105, 20, { align: 'center' });
+      doc.setFontSize(10);
+      doc.text(`Généré le : ${format(new Date(), 'dd/MM/yyyy HH:mm')}`, 105, 30, { align: 'center' });
+      
+      // User Info
+      doc.setTextColor(0, 0, 0);
+      doc.setFontSize(14);
+      doc.text("INFORMATIONS PERSONNELLES", 20, 55);
+      doc.setDrawColor(79, 70, 229);
+      doc.line(20, 57, 190, 57);
+      
+      doc.setFontSize(11);
+      let y = 65;
+      doc.text(`Prénom : ${user.prenom}`, 25, y);
+      doc.text(`Nom : ${user.nom}`, 25, y + 10);
+      doc.text(`Email : ${user.email}`, 25, y + 20);
+      doc.text(`Téléphone : ${user.phone || 'Non renseigné'}`, 25, y + 30);
+      doc.text(`Numéro IFU : ${user.ifu || 'Non renseigné'}`, 25, y + 40);
+      doc.text(`Status : ${user.verification_status}`, 25, y + 50);
+      doc.text(`Date d'inscription : ${user.created_at ? format(new Date(user.created_at), 'dd/MM/yyyy') : 'N/A'}`, 25, y + 60);
+
+      y += 85;
+      doc.setFontSize(14);
+      doc.text("IMAGES DE VÉRIFICATION", 20, y);
+      doc.line(20, y + 2, 190, y + 2);
+      
+      y += 15;
+
+      // Add Recto
+      if (user.kyc_doc_recto) {
+        try {
+          const imgData = await getBase64ImageFromURL(getImageUrl(user.kyc_doc_recto));
+          doc.setFontSize(9);
+          doc.text("RECTO :", 25, y);
+          doc.addImage(imgData, 'JPEG', 25, y + 5, 80, 50);
+        } catch (e) {
+          doc.text("Impossible de charger l'image Recto", 25, y + 5);
+        }
+      }
+
+      // Add Verso
+      if (user.kyc_doc_verso) {
+        try {
+          const imgData = await getBase64ImageFromURL(getImageUrl(user.kyc_doc_verso));
+          doc.setFontSize(9);
+          doc.text("VERSO :", 115, y);
+          doc.addImage(imgData, 'JPEG', 115, y + 5, 80, 50);
+        } catch (e) {
+          doc.text("Impossible de charger l'image Verso", 115, y + 5);
+        }
+      }
+      
+      // Footer
+      doc.setFontSize(8);
+      doc.text("Document confidentiel généré par GuestHouse Administration", 105, 285, { align: 'center' });
+      
+      doc.save(`Dossier_Partenaire_${user.nom}_${user.prenom}.pdf`);
+      toast.success("Dossier complet téléchargé");
+    } catch (err) {
+      console.error(err);
+      toast.error("Erreur lors de la génération du PDF");
     }
   };
 
@@ -200,7 +362,7 @@ const AdminDashboard: React.FC = () => {
       </div>
 
       {/* Charts Section */}
-      <section className="space-y-8">
+      <section id="performance-analysis" className="space-y-8">
         <div className="flex justify-between items-center">
           <h2 className="text-2xl font-black flex items-center gap-3 uppercase tracking-tight">
             <BarChart3 className="h-6 w-6 text-indigo-600" /> Analyses de Performances
@@ -342,53 +504,170 @@ const AdminDashboard: React.FC = () => {
       </section>
 
       <div className="grid lg:grid-cols-1 gap-16">
+        {/* Partner Validation Selection */}
+        {users.some(u => u.role === 'gerant' && u.verification_status === 'pending') && (
+          <section id="partner-validation" className="space-y-8">
+            <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-6">
+              <div className="space-y-1">
+                <h2 className="text-xl font-black text-text-main tracking-tight flex items-center gap-3">
+                  <CheckCircle className="h-6 w-6 text-amber-500" /> Validation des Partenaires
+                </h2>
+                <p className="text-[10px] text-text-muted font-bold uppercase tracking-widest">Gérants inscrits en attente de vérification IFU</p>
+              </div>
+            </div>
+
+            <div className="grid md:grid-cols-2 xl:grid-cols-3 gap-6">
+              {users.filter(u => u.role === 'gerant' && u.verification_status === 'pending').map(u => (
+                <div key={u.id} className="bg-white p-6 rounded-[32px] border border-amber-100 shadow-sm hover:shadow-md transition-all space-y-4">
+                  <div className="flex items-center gap-4">
+                    <div className="h-12 w-12 bg-amber-50 text-amber-600 flex items-center justify-center rounded-2xl font-black text-xs">
+                      {u.prenom[0]}{u.nom[0]}
+                    </div>
+                    <div>
+                      <div className="font-bold text-gray-900">{u.prenom} {u.nom}</div>
+                      <div className="text-[10px] text-text-muted font-medium truncate max-w-[150px]">{u.email}</div>
+                    </div>
+                  </div>
+                  
+                  <div className="bg-gray-50 p-4 rounded-2xl space-y-2">
+                    <div className="flex justify-between items-center text-[10px] font-black uppercase tracking-widest text-text-muted">
+                      <span>Numéro IFU</span>
+                      <span className="text-text-main">{u.ifu || 'Non fourni'}</span>
+                    </div>
+                    <div className="flex justify-between items-center text-[10px] font-black uppercase tracking-widest text-text-muted">
+                      <span>Téléphone</span>
+                      <span className="text-text-main">{u.phone || 'Non fourni'}</span>
+                    </div>
+                    
+                    <div className="pt-2 border-t border-gray-100 grid grid-cols-2 gap-2">
+                      <div className="space-y-1">
+                        <span className="text-[9px] font-black uppercase tracking-widest text-text-muted block">Recto</span>
+                        {u.kyc_doc_recto ? (
+                          <button 
+                            onClick={() => setKycPreview({ isOpen: true, url: getImageUrl(u.kyc_doc_recto!), title: 'KYC - Recto' })}
+                            className="w-full aspect-video bg-gray-100 rounded-lg overflow-hidden border border-border-base group relative"
+                          >
+                            <img src={getImageUrl(u.kyc_doc_recto)} className="w-full h-full object-cover group-hover:scale-110 transition-transform" />
+                            <div className="absolute inset-0 bg-black/20 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center">
+                              <Eye className="h-4 w-4 text-white" />
+                            </div>
+                          </button>
+                        ) : (
+                          <div className="w-full aspect-video bg-gray-100 rounded-lg flex items-center justify-center text-[8px] font-bold text-gray-400">Non fourni</div>
+                        )}
+                      </div>
+                      <div className="space-y-1">
+                        <span className="text-[9px] font-black uppercase tracking-widest text-text-muted block">Verso</span>
+                        {u.kyc_doc_verso ? (
+                          <button 
+                            onClick={() => setKycPreview({ isOpen: true, url: getImageUrl(u.kyc_doc_verso!), title: 'KYC - Verso' })}
+                            className="w-full aspect-video bg-gray-100 rounded-lg overflow-hidden border border-border-base group relative"
+                          >
+                            <img src={getImageUrl(u.kyc_doc_verso)} className="w-full h-full object-cover group-hover:scale-110 transition-transform" />
+                            <div className="absolute inset-0 bg-black/20 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center">
+                              <Eye className="h-4 w-4 text-white" />
+                            </div>
+                          </button>
+                        ) : (
+                          <div className="w-full aspect-video bg-gray-100 rounded-lg flex items-center justify-center text-[8px] font-bold text-gray-400">Non fourni</div>
+                        )}
+                      </div>
+                    </div>
+
+                    {u.kyc_doc && (
+                      <div className="pt-2 flex justify-between items-center">
+                        <span className="text-[10px] font-black uppercase tracking-widest text-text-muted">Document legacy</span>
+                        <a 
+                          href={getImageUrl(u.kyc_doc)} 
+                          target="_blank" 
+                          rel="noopener noreferrer"
+                          className="flex items-center gap-1.5 text-primary hover:text-indigo-700 transition-colors"
+                        >
+                          <FileText className="h-3.5 w-3.5" />
+                          <span className="text-[9px] font-black uppercase underline">Voir</span>
+                        </a>
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="flex gap-2">
+                    <button 
+                      onClick={() => setViewingUser(u)}
+                      className="px-3 bg-indigo-50 text-indigo-600 py-2.5 rounded-xl text-[10px] font-black uppercase tracking-widest hover:bg-indigo-600 hover:text-white transition-all active:scale-95"
+                    >
+                      <Eye className="h-3.5 w-3.5" />
+                    </button>
+                    <button 
+                      onClick={() => handleVerifyUser(u.id, 'verified')}
+                      disabled={verifyModal.isLoading && verifyModal.processingId === u.id}
+                      className="flex-1 bg-emerald-500 text-white py-2.5 rounded-xl text-[10px] font-black uppercase tracking-widest hover:bg-emerald-600 transition-all active:scale-95 disabled:opacity-50 flex items-center justify-center gap-2"
+                    >
+                      {verifyModal.isLoading && verifyModal.processingId === u.id ? <Loader2 className="h-3 w-3 animate-spin" /> : 'Approuver'}
+                    </button>
+                    <button 
+                      onClick={() => setVerifyModal({ isOpen: true, user: u, isLoading: false, processingId: u.id })}
+                      className="px-4 bg-red-50 text-red-600 py-2.5 rounded-xl text-[10px] font-black uppercase tracking-widest hover:bg-red-600 hover:text-white transition-all active:scale-95"
+                    >
+                      Rejeter
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </section>
+        )}
+
         {/* User Management */}
-        <section className="space-y-6">
-          <div className="flex justify-between items-center">
-            <h2 className="text-2xl font-bold flex items-center gap-3">
-              <Users className="h-6 w-6 text-blue-600" /> Gestion des Rôles
-            </h2>
-            <div className="text-xs font-bold text-gray-400 uppercase">{users.length} comptes</div>
+        <section id="user-roles" className="space-y-8">
+          <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-6">
+            <div className="space-y-1">
+              <h2 className="text-xl font-black text-text-main tracking-tight flex items-center gap-3">
+                <Users className="h-6 w-6 text-blue-600" /> Gestion des Rôles
+              </h2>
+              <p className="text-[10px] text-text-muted font-bold uppercase tracking-widest">Contrôlez les accès et permissions des utilisateurs</p>
+            </div>
+            <div className="text-[10px] font-black text-gray-400 bg-gray-50 border border-gray-100 px-4 py-2 rounded-full uppercase tracking-widest">{users.length} comptes enregistrés</div>
           </div>
-          <div className="bg-white rounded-[32px] border border-gray-100 overflow-hidden shadow-sm">
+          
+          <div className="bg-white rounded-[40px] border border-border-base overflow-hidden shadow-sm">
             <div className="overflow-x-auto">
-              <table className="w-full text-left border-collapse">
+              <table className="w-full text-left">
                 <thead>
-                  <tr className="bg-gray-50 border-b border-gray-100">
-                    <th className="px-6 py-4 text-xs font-bold text-gray-400 uppercase pt-6">Utilisateur</th>
-                    <th className="px-6 py-4 text-xs font-bold text-gray-400 uppercase pt-6 text-center">Rôle Actuel</th>
-                    <th className="px-6 py-4 text-xs font-bold text-gray-400 uppercase pt-6 text-right">Action</th>
+                  <tr className="bg-gray-50/50 border-b border-border-base">
+                    <th className="px-8 py-5 text-[10px] font-black text-text-muted uppercase tracking-[0.2em]">Utilisateur</th>
+                    <th className="px-8 py-5 text-[10px] font-black text-text-muted uppercase tracking-[0.2em] text-center">Rôle Actuel</th>
+                    <th className="px-8 py-5 text-[10px] font-black text-text-muted uppercase tracking-[0.2em] text-right">Action</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-gray-50">
+                <tbody className="divide-y divide-border-base">
                   {users.map(u => (
-                    <tr key={u.id} className="hover:bg-gray-50/50 transition-colors">
-                      <td className="px-6 py-4">
-                        <div className="flex items-center gap-3">
-                          <div className="h-10 w-10 bg-blue-50 flex items-center justify-center rounded-xl text-blue-600 font-bold">
-                            {u.nom?.[0]}
+                    <tr key={u.id} className="hover:bg-blue-50/10 transition-colors group">
+                      <td className="px-8 py-5">
+                        <div className="flex items-center gap-4">
+                          <div className="h-10 w-10 bg-blue-100 text-blue-600 flex items-center justify-center rounded-xl font-black text-[10px] uppercase shadow-sm group-hover:scale-110 transition-transform">
+                            {u.prenom?.[0]}{u.nom?.[0]}
                           </div>
                           <div>
-                            <div className="font-bold text-gray-900">{u.prenom} {u.nom}</div>
-                            <div className="text-xs text-gray-400">{u.email}</div>
+                            <div className="font-bold text-gray-900 group-hover:text-blue-600 transition-colors">{u.prenom} {u.nom}</div>
+                            <div className="text-[10px] text-text-muted font-medium lowercase tracking-tighter">{u.email}</div>
                           </div>
                         </div>
                       </td>
-                      <td className="px-6 py-4 text-center">
-                        <span className={`px-4 py-1 rounded-full text-[10px] font-black uppercase tracking-widest ${
-                          u.role === 'admin' ? 'bg-red-50 text-red-600' :
-                          u.role === 'gerant' ? 'bg-indigo-50 text-indigo-600' :
-                          'bg-green-50 text-green-600'
+                      <td className="px-8 py-5 text-center">
+                        <span className={`px-4 py-1.5 rounded-full text-[9px] font-black uppercase tracking-[0.1em] border ${
+                          u.role === 'admin' ? 'bg-red-50 text-red-600 border-red-100' :
+                          u.role === 'gerant' ? 'bg-indigo-50 text-indigo-600 border-indigo-100' :
+                          'bg-emerald-50 text-emerald-600 border-emerald-100'
                         }`}>
                           {u.role}
                         </span>
                       </td>
-                      <td className="px-6 py-4 text-right">
+                      <td className="px-8 py-5 text-right">
                         <button 
-                          onClick={() => handleUpdateRole(u.id, u.role)}
-                          className="bg-gray-900 text-white px-5 py-2 rounded-xl text-xs font-bold hover:bg-blue-600 transition-colors"
+                          onClick={() => handleUpdateRole(u)}
+                          className="bg-white border border-border-base text-text-main px-5 py-2 rounded-xl text-[10px] font-black uppercase tracking-widest hover:bg-gray-900 hover:text-white hover:border-gray-900 transition-all shadow-sm active:scale-95"
                         >
-                          Changer
+                          Changer le Rôle
                         </button>
                       </td>
                     </tr>
@@ -400,30 +679,34 @@ const AdminDashboard: React.FC = () => {
         </section>
 
         {/* Hotel & Reviews Management */}
-        <section className="space-y-6">
-          <div className="flex justify-between items-center">
-            <h2 className="text-2xl font-bold flex items-center gap-3">
-              <Hotel className="h-6 w-6 text-indigo-600" /> Gestion des Établissements
-            </h2>
-            <div className="text-xs font-bold text-gray-400 uppercase">{hotels.length} hôtels</div>
+        <section id="hotel-management" className="space-y-8">
+          <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-6">
+            <div className="space-y-1">
+              <h2 className="text-xl font-black text-text-main tracking-tight flex items-center gap-3">
+                <Hotel className="h-6 w-6 text-indigo-600" /> Gestion des Établissements
+              </h2>
+              <p className="text-[10px] text-text-muted font-bold uppercase tracking-widest">Surveillance de la qualité et modération des avis</p>
+            </div>
+            <div className="text-[10px] font-black text-gray-400 bg-gray-50 border border-gray-100 px-4 py-2 rounded-full uppercase tracking-widest">{hotels.length} établissements actifs</div>
           </div>
-          <div className="bg-white rounded-[32px] border border-gray-100 overflow-hidden shadow-sm">
+
+          <div className="bg-white rounded-[40px] border border-border-base overflow-hidden shadow-sm">
             <div className="overflow-x-auto">
-              <table className="w-full text-left border-collapse">
+              <table className="w-full text-left">
                 <thead>
-                  <tr className="bg-gray-50 border-b border-gray-100">
-                    <th className="px-6 py-4 text-xs font-bold text-gray-400 uppercase pt-6">Hôtel</th>
-                    <th className="px-6 py-4 text-xs font-bold text-gray-400 uppercase pt-6 text-center">Avis</th>
-                    <th className="px-6 py-4 text-xs font-bold text-gray-400 uppercase pt-6 text-center">Note Moy.</th>
-                    <th className="px-6 py-4 text-xs font-bold text-gray-400 uppercase pt-6 text-right">Action</th>
+                  <tr className="bg-gray-50/50 border-b border-border-base">
+                    <th className="px-8 py-5 text-[10px] font-black text-text-muted uppercase tracking-[0.2em]">Hôtel</th>
+                    <th className="px-8 py-5 text-[10px] font-black text-text-muted uppercase tracking-[0.2em] text-center">Avis</th>
+                    <th className="px-8 py-5 text-[10px] font-black text-text-muted uppercase tracking-[0.2em] text-center">Note Moy.</th>
+                    <th className="px-8 py-5 text-[10px] font-black text-text-muted uppercase tracking-[0.2em] text-right">Action</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-gray-50">
+                <tbody className="divide-y divide-border-base">
                   {hotels.map(h => (
-                    <tr key={h.id} className="hover:bg-gray-50/50 transition-colors">
-                      <td className="px-6 py-4">
-                        <div className="flex items-center gap-3">
-                          <div className="h-10 w-12 bg-gray-100 rounded-xl overflow-hidden shrink-0">
+                    <tr key={h.id} className="hover:bg-indigo-50/10 transition-colors group">
+                      <td className="px-8 py-5">
+                        <div className="flex items-center gap-4">
+                          <div className="h-12 w-14 bg-gray-100 rounded-2xl overflow-hidden shrink-0 shadow-sm transition-transform group-hover:scale-105">
                             <img 
                               src={getImageUrl(h.image, `https://picsum.photos/seed/${h.id}/100/100`)} 
                               className="w-full h-full object-cover" 
@@ -431,29 +714,29 @@ const AdminDashboard: React.FC = () => {
                             />
                           </div>
                           <div>
-                            <div className="font-bold text-gray-900 line-clamp-1">{h.nom}</div>
-                            <div className="text-[10px] text-gray-400 font-bold uppercase">{h.adresse.split(',')[0]}</div>
+                            <div className="font-bold text-gray-900 group-hover:text-indigo-600 transition-colors line-clamp-1">{h.nom}</div>
+                            <div className="text-[9px] text-text-muted font-black uppercase tracking-tighter">{h.adresse.split(',')[0]}</div>
                           </div>
                         </div>
                       </td>
-                      <td className="px-6 py-4 text-center">
+                      <td className="px-8 py-5 text-center">
                         <div className="flex flex-col items-center">
                            <span className="font-black text-text-main text-sm">{h.total_reviews || 0}</span>
-                           <span className="text-[9px] text-text-muted font-bold uppercase tracking-tighter">commentaires</span>
+                           <span className="text-[8px] text-text-muted font-black uppercase tracking-widest leading-none mt-1">commentaires</span>
                         </div>
                       </td>
-                      <td className="px-6 py-4 text-center">
-                        <div className="inline-flex items-center gap-1 px-2 py-1 bg-amber-50 rounded-lg text-amber-600 font-black text-xs border border-amber-100">
-                           <Star className="h-3 w-3 fill-current" />
+                      <td className="px-8 py-5 text-center">
+                        <div className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-amber-50 rounded-xl text-amber-600 font-black text-xs border border-amber-100 shadow-sm">
+                           <Star className="h-3.5 w-3.5 fill-current" />
                            {h.avg_rating ? h.avg_rating.toFixed(1) : 'N/A'}
                         </div>
                       </td>
-                      <td className="px-6 py-4 text-right">
+                      <td className="px-8 py-5 text-right">
                         <button 
                           onClick={() => openModeration(h)}
-                          className="inline-flex items-center gap-2 bg-indigo-50 text-indigo-600 px-4 py-2 rounded-xl text-xs font-black uppercase tracking-widest hover:bg-indigo-600 hover:text-white transition-all shadow-sm"
+                          className="inline-flex items-center gap-2.5 bg-indigo-50 text-indigo-600 px-5 py-2.5 rounded-xl text-[10px] font-black uppercase tracking-widest hover:bg-indigo-600 hover:text-white transition-all shadow-sm active:scale-95"
                         >
-                          <ShieldAlert className="h-4 w-4" /> Modérer Avis
+                          <ShieldAlert className="h-4 w-4" /> Modérer les Avis
                         </button>
                       </td>
                     </tr>
@@ -543,16 +826,276 @@ const AdminDashboard: React.FC = () => {
         )}
       </AnimatePresence>
 
-      <ConfirmationModal
-        isOpen={roleConfirm.isOpen}
-        onClose={() => setRoleConfirm(prev => ({ ...prev, isOpen: false }))}
-        onConfirm={confirmUpdateRole}
-        isLoading={roleConfirm.isLoading}
-        variant="warning"
-        title="Changement de Privilèges"
-        message={`Voulez-vous vraiment changer le rôle de cet utilisateur vers "${roleConfirm.nextRole.toUpperCase()}" ? Cette action modifiera ses accès aux outils d'administration.`}
-        confirmLabel={`Passer en ${roleConfirm.nextRole}`}
-      />
+      {/* Role Selection Modal */}
+      <AnimatePresence>
+        {roleModal.isOpen && (
+          <div className="fixed inset-0 z-[110] flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm">
+            <motion.div
+              initial={{ opacity: 0, scale: 0.9, y: 20 }}
+              animate={{ opacity: 1, scale: 1, y: 0 }}
+              exit={{ opacity: 0, scale: 0.9, y: 20 }}
+              className="bg-white w-full max-w-md rounded-[40px] p-8 shadow-2xl relative space-y-6"
+            >
+              <div className="text-center space-y-2">
+                <div className="p-4 bg-amber-50 text-amber-600 rounded-full w-fit mx-auto">
+                  <ShieldAlert className="h-8 w-8" />
+                </div>
+                <h3 className="text-2xl font-black text-text-main uppercase tracking-tight">Changer le Rôle</h3>
+                <p className="text-sm text-text-muted font-medium italic">Assignez un nouveau statut à {roleModal.userName}</p>
+              </div>
+
+              <div className="grid gap-3">
+                {(['admin', 'gerant', 'client'] as UserRole[]).map((role) => (
+                  <button
+                    key={role}
+                    onClick={() => setRoleModal(prev => ({ ...prev, selectedRole: role }))}
+                    className={`flex items-center justify-between px-6 py-4 rounded-2xl border-2 transition-all ${
+                      roleModal.selectedRole === role 
+                      ? 'border-primary bg-primary/5 text-primary' 
+                      : 'border-border-base hover:border-gray-300 text-text-muted'
+                    }`}
+                  >
+                    <span className="font-black uppercase tracking-widest text-[10px]">
+                      {role === 'admin' ? 'Coordinateur (Admin)' : role === 'gerant' ? 'Partenaire Hôtelier (Gérant)' : 'Explorateur (Client)'}
+                    </span>
+                    {roleModal.selectedRole === role && <CheckCircle className="h-5 w-5 text-primary" />}
+                    {roleModal.currentRole === role && roleModal.selectedRole !== role && (
+                      <span className="text-[8px] font-black uppercase text-gray-400 bg-gray-100 px-2 py-0.5 rounded-md">Actuel</span>
+                    )}
+                  </button>
+                ))}
+              </div>
+
+              <div className="flex gap-3 pt-2">
+                <button
+                  onClick={() => setRoleModal(prev => ({ ...prev, isOpen: false }))}
+                  className="flex-1 px-6 py-4 rounded-2xl border border-border-base text-xs font-black uppercase tracking-widest text-text-muted hover:bg-gray-50 transition-all font-sans"
+                >
+                  Annuler
+                </button>
+                <button
+                  onClick={confirmUpdateRole}
+                  disabled={roleModal.isLoading || (roleModal.selectedRole === roleModal.currentRole)}
+                  className="flex-1 px-6 py-4 rounded-2xl bg-primary text-white text-xs font-black uppercase tracking-widest shadow-lg shadow-indigo-900/20 active:scale-95 disabled:opacity-50 flex items-center justify-center gap-2 font-sans"
+                >
+                  {roleModal.isLoading ? <Loader2 className="h-4 w-4 animate-spin" /> : 'Confirmer'}
+                </button>
+              </div>
+            </motion.div>
+          </div>
+        )}
+      </AnimatePresence>
+
+      {/* Reject Reason Modal */}
+      <AnimatePresence>
+        {verifyModal.isOpen && verifyModal.user && (
+          <div className="fixed inset-0 z-[120] flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm">
+            <motion.div
+              initial={{ opacity: 0, scale: 0.9, y: 20 }}
+              animate={{ opacity: 1, scale: 1, y: 0 }}
+              exit={{ opacity: 0, scale: 0.9, y: 20 }}
+              className="bg-white w-full max-w-md rounded-[40px] p-8 shadow-2xl relative space-y-6"
+            >
+              <div className="text-center space-y-2">
+                <div className="p-4 bg-red-50 text-red-600 rounded-full w-fit mx-auto">
+                  <X className="h-8 w-8" />
+                </div>
+                <h3 className="text-2xl font-black text-text-main uppercase tracking-tight">Rejeter le Partenaire</h3>
+                <p className="text-sm text-text-muted font-medium">Êtes-vous sûr de vouloir rejeter la demande de {verifyModal.user.prenom} {verifyModal.user.nom} ?</p>
+              </div>
+
+              <div className="flex gap-3 pt-2">
+                <button
+                  onClick={() => setVerifyModal({ isOpen: false, user: null, isLoading: false })}
+                  className="flex-1 px-6 py-4 rounded-2xl border border-border-base text-xs font-black uppercase tracking-widest text-text-muted hover:bg-gray-50 transition-all"
+                >
+                  Annuler
+                </button>
+                <button
+                  onClick={() => handleVerifyUser(verifyModal.user!.id, 'rejected')}
+                  disabled={verifyModal.isLoading}
+                  className="flex-1 px-6 py-4 rounded-2xl bg-red-600 text-white text-xs font-black uppercase tracking-widest shadow-lg shadow-red-900/20 active:scale-95 disabled:opacity-50"
+                >
+                  Confirmer le rejet
+                </button>
+              </div>
+            </motion.div>
+          </div>
+        )}
+      </AnimatePresence>
+
+      {/* User Details View Modal */}
+      <AnimatePresence>
+        {viewingUser && (
+          <div className="fixed inset-0 z-[140] flex items-center justify-center p-4 bg-black/70 backdrop-blur-md">
+            <motion.div
+              initial={{ opacity: 0, scale: 0.95, y: 20 }}
+              animate={{ opacity: 1, scale: 1, y: 0 }}
+              exit={{ opacity: 0, scale: 0.95, y: 20 }}
+              className="bg-white w-full max-w-4xl rounded-[48px] overflow-hidden shadow-2xl flex flex-col max-h-[90vh]"
+            >
+              <div className="p-8 md:p-10 border-b border-border-base bg-gray-50/50 flex justify-between items-start">
+                <div className="flex gap-6 items-center">
+                   <div className="h-20 w-20 bg-primary/10 text-primary flex items-center justify-center rounded-[32px] font-black text-2xl shadow-inner uppercase">
+                     {viewingUser.prenom[0]}{viewingUser.nom[0]}
+                   </div>
+                   <div className="space-y-1">
+                     <div className="text-[10px] font-black text-primary uppercase tracking-[0.3em]">Profil Partenaire</div>
+                     <h3 className="text-3xl font-black text-text-main tracking-tighter uppercase leading-none">{viewingUser.prenom} {viewingUser.nom}</h3>
+                     <p className="text-sm text-text-muted font-medium">{viewingUser.email}</p>
+                   </div>
+                </div>
+                <div className="flex items-center gap-3">
+                  <button 
+                    onClick={() => exportUserProfilePDF(viewingUser)}
+                    className="flex items-center gap-2 bg-text-main text-white px-6 py-3 rounded-2xl text-[10px] font-black uppercase tracking-widest hover:bg-black transition-all shadow-lg active:scale-95"
+                  >
+                    <Download className="h-4 w-4" /> Télécharger le Dossier
+                  </button>
+                  <button 
+                    onClick={() => setViewingUser(null)}
+                    className="p-3 bg-white border border-border-base rounded-full hover:bg-gray-50 transition-all shadow-sm"
+                  >
+                    <X className="h-6 w-6" />
+                  </button>
+                </div>
+              </div>
+
+              <div className="flex-1 overflow-y-auto p-10 space-y-12">
+                <div className="grid md:grid-cols-2 gap-12">
+                  <div className="space-y-8">
+                    <div className="space-y-4">
+                       <h4 className="text-xs font-black text-text-muted uppercase tracking-[0.2em] px-1">Informations de contact</h4>
+                       <div className="bg-bg-base p-6 rounded-3xl border border-border-base space-y-4">
+                          <div className="flex justify-between items-center group">
+                            <span className="text-[10px] font-black text-text-muted uppercase tracking-widest">Email</span>
+                            <span className="text-[11px] font-bold text-text-main">{viewingUser.email}</span>
+                          </div>
+                          <div className="flex justify-between items-center">
+                            <span className="text-[10px] font-black text-text-muted uppercase tracking-widest">Téléphone</span>
+                            <span className="text-[11px] font-bold text-text-main">{viewingUser.phone || 'Non fourni'}</span>
+                          </div>
+                          <div className="flex justify-between items-center">
+                            <span className="text-[10px] font-black text-text-muted uppercase tracking-widest">Numéro IFU</span>
+                            <span className="text-[11px] font-bold text-text-main">{viewingUser.ifu || 'Non fourni'}</span>
+                          </div>
+                       </div>
+                    </div>
+
+                    <div className="space-y-4">
+                       <h4 className="text-xs font-black text-text-muted uppercase tracking-[0.2em] px-1">Statistiques & Activité</h4>
+                       <div className="bg-bg-base p-6 rounded-3xl border border-border-base grid grid-cols-2 gap-4">
+                          <div className="p-4 bg-white rounded-2xl border border-border-base shadow-sm">
+                             <div className="text-2xl font-black text-primary">0</div>
+                             <div className="text-[8px] font-black text-text-muted uppercase tracking-widest">Hôtels gérés</div>
+                          </div>
+                          <div className="p-4 bg-white rounded-2xl border border-border-base shadow-sm">
+                             <div className="text-2xl font-black text-indigo-600">0</div>
+                             <div className="text-[8px] font-black text-text-muted uppercase tracking-widest">Réservations</div>
+                          </div>
+                       </div>
+                    </div>
+                  </div>
+
+                  <div className="space-y-8">
+                    <h4 className="text-xs font-black text-text-muted uppercase tracking-[0.2em] px-1">Documents de Vérification</h4>
+                    <div className="grid gap-6">
+                      <div className="space-y-2">
+                        <span className="text-[9px] font-black uppercase text-text-muted tracking-widest ml-1">Pièce d'Identité - Recto</span>
+                        {viewingUser.kyc_doc_recto ? (
+                          <div 
+                            className="aspect-video bg-gray-100 rounded-3xl overflow-hidden border-2 border-border-base group relative cursor-zoom-in"
+                            onClick={() => setKycPreview({ isOpen: true, url: getImageUrl(viewingUser.kyc_doc_recto!), title: 'KYC - Recto' })}
+                          >
+                            <img src={getImageUrl(viewingUser.kyc_doc_recto)} className="w-full h-full object-cover transition-transform group-hover:scale-105" />
+                            <div className="absolute inset-0 bg-black/10 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center">
+                               <Eye className="h-8 w-8 text-white" />
+                            </div>
+                          </div>
+                        ) : (
+                          <div className="aspect-video bg-gray-50 rounded-3xl border-2 border-dashed border-border-base flex items-center justify-center text-text-muted text-[10px] font-bold uppercase">Non fourni</div>
+                        )}
+                      </div>
+                      <div className="space-y-2">
+                        <span className="text-[9px] font-black uppercase text-text-muted tracking-widest ml-1">Pièce d'Identité - Verso</span>
+                        {viewingUser.kyc_doc_verso ? (
+                          <div 
+                            className="aspect-video bg-gray-100 rounded-3xl overflow-hidden border-2 border-border-base group relative cursor-zoom-in"
+                            onClick={() => setKycPreview({ isOpen: true, url: getImageUrl(viewingUser.kyc_doc_verso!), title: 'KYC - Verso' })}
+                          >
+                            <img src={getImageUrl(viewingUser.kyc_doc_verso)} className="w-full h-full object-cover transition-transform group-hover:scale-105" />
+                            <div className="absolute inset-0 bg-black/10 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center">
+                               <Eye className="h-8 w-8 text-white" />
+                            </div>
+                          </div>
+                        ) : (
+                          <div className="aspect-video bg-gray-50 rounded-3xl border-2 border-dashed border-border-base flex items-center justify-center text-text-muted text-[10px] font-bold uppercase">Non fourni</div>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+                </div>
+
+                <div className="pt-10 border-t border-border-base flex justify-end gap-4">
+                  <button 
+                    onClick={() => setVerifyModal({ isOpen: true, user: viewingUser, isLoading: false, processingId: viewingUser.id })}
+                    className="px-8 py-4 bg-red-50 text-red-600 rounded-2xl text-[10px] font-black uppercase tracking-widest hover:bg-red-600 hover:text-white transition-all shadow-sm"
+                  >
+                    Rejeter la demande
+                  </button>
+                  <button 
+                    onClick={() => handleVerifyUser(viewingUser.id, 'verified')}
+                    disabled={verifyModal.isLoading}
+                    className="px-12 py-4 bg-emerald-500 text-white rounded-2xl text-[10px] font-black uppercase tracking-widest hover:bg-emerald-600 transition-all shadow-lg active:scale-95 disabled:opacity-50 flex items-center gap-3"
+                  >
+                    {verifyModal.isLoading ? <Loader2 className="h-4 w-4 animate-spin" /> : <><CheckCircle className="h-4 w-4" /> Approuver le Partenaire</>}
+                  </button>
+                </div>
+              </div>
+            </motion.div>
+          </div>
+        )}
+      </AnimatePresence>
+
+      {/* KYC Preview Large Modal */}
+      <AnimatePresence>
+        {kycPreview.isOpen && (
+          <div className="fixed inset-0 z-[150] flex items-center justify-center p-4 md:p-10 bg-black/90 backdrop-blur-md">
+            <motion.div
+              initial={{ opacity: 0, scale: 0.9 }}
+              animate={{ opacity: 1, scale: 1 }}
+              exit={{ opacity: 0, scale: 0.9 }}
+              className="relative w-full max-w-5xl h-full flex flex-col"
+            >
+              <div className="flex justify-between items-center mb-4 text-white">
+                <h3 className="text-xl font-black uppercase tracking-tight">{kycPreview.title}</h3>
+                <div className="flex items-center gap-4">
+                  <a 
+                    href={kycPreview.url} 
+                    download 
+                    className="flex items-center gap-2 bg-white/10 hover:bg-white/20 px-4 py-2 rounded-xl text-xs font-black uppercase transition-all"
+                  >
+                    <Download className="h-4 w-4" /> Télécharger
+                  </a>
+                  <button 
+                    onClick={() => setKycPreview(prev => ({ ...prev, isOpen: false }))}
+                    className="p-3 bg-white/10 hover:bg-white/20 rounded-full transition-all"
+                  >
+                    <X className="h-6 w-6" />
+                  </button>
+                </div>
+              </div>
+              <div className="flex-1 rounded-[32px] overflow-hidden border border-white/10 bg-white/5 flex items-center justify-center">
+                <img 
+                  src={kycPreview.url} 
+                  className="max-w-full max-h-full object-contain"
+                  alt="KYC Preview"
+                />
+              </div>
+            </motion.div>
+          </div>
+        )}
+      </AnimatePresence>
     </div>
   );
 };
