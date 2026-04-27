@@ -23,6 +23,7 @@
         "adresse": { "type": "string" },
         "description": { "type": "string" },
         "gerant_id": { "type": "string" },
+        "fedapay_account_id": { "type": "string", "description": "FedaPay Account ID for direct settlement (Marketplace flow)." },
         "stars": { "type": "number" },
         "latitude": { "type": "number" },
         "longitude": { "type": "number" }

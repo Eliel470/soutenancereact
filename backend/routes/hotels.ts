@@ -35,25 +35,49 @@ const upload = multer({
 // Helper for error handling with Multer
 const anyUpload = upload.any();
 
+// Add ville column if it doesn't exist
+const initializeSchema = async () => {
+  try {
+    const [columns]: any = await pool.execute('SHOW COLUMNS FROM hotels LIKE "ville"');
+    if (columns.length === 0) {
+      console.log('Adding "ville" column to hotels table...');
+      await pool.execute('ALTER TABLE hotels ADD COLUMN ville VARCHAR(255) AFTER adresse');
+    }
+    
+    const [statusCol]: any = await pool.execute('SHOW COLUMNS FROM hotels LIKE "statut"');
+    if (statusCol.length === 0) {
+      console.log('Adding "statut" column to hotels table...');
+      await pool.execute('ALTER TABLE hotels ADD COLUMN statut ENUM("en_attente", "approuve", "suspendu") DEFAULT "approuve"');
+      // Set existing hotels to 'approuve'
+      await pool.execute('UPDATE hotels SET statut = "approuve"');
+    }
+  } catch (err) {
+    console.error('Error updating schema:', err);
+  }
+};
+initializeSchema();
+
 router.get('/', async (req, res) => {
   try {
     const { city, minPrice, maxPrice, checkin, checkout, roomType } = req.query;
     
     let query = `
-      SELECT h.id, h.nom, h.adresse, h.latitude, h.longitude, h.image, h.description, h.stars, h.gerant_id, h.images, h.created_at, h.updated_at,
+      SELECT h.id, h.nom, h.adresse, h.ville, h.latitude, h.longitude, h.image, h.description, h.stars, h.gerant_id, h.images, h.created_at, h.updated_at,
+             u.nom as gerant_nom, u.prenom as gerant_prenom, u.phone as gerant_phone,
              MIN(c.prix) as starting_price, 
              COUNT(DISTINCT c.id) as total_rooms,
              (SELECT AVG(a.note) FROM avis a JOIN chambres c2 ON a.chambre_id = c2.id WHERE c2.hotel_id = h.id) as avg_rating,
              (SELECT COUNT(*) FROM avis a JOIN chambres c2 ON a.chambre_id = c2.id WHERE c2.hotel_id = h.id) as total_reviews
       FROM hotels h
       INNER JOIN chambres c ON h.id = c.hotel_id
-      WHERE 1=1
+      INNER JOIN users u ON h.gerant_id = u.id
+      WHERE h.statut = 'approuve'
     `;
     const params: any[] = [];
 
     if (city) {
-      query += ` AND h.adresse LIKE ?`;
-      params.push(`%${city}%`);
+      query += ` AND (h.ville = ? OR h.adresse LIKE ?)`;
+      params.push(city, `%${city}%`);
     }
 
     if (roomType) {
@@ -79,7 +103,7 @@ router.get('/', async (req, res) => {
       query += ` AND c.statut = 'libre'`;
     }
 
-    query += ` GROUP BY h.id, h.nom, h.adresse, h.latitude, h.longitude, h.image, h.description, h.stars, h.gerant_id, h.images, h.created_at, h.updated_at`;
+    query += ` GROUP BY h.id, h.nom, h.adresse, h.latitude, h.longitude, h.image, h.description, h.stars, h.gerant_id, h.images, h.created_at, h.updated_at, u.nom, u.prenom, u.phone`;
 
     // Price Filter (HAVING since starting_price is an aggregate)
     if (minPrice || maxPrice) {
@@ -163,12 +187,34 @@ router.get('/:id/rooms', async (req, res) => {
     }
 
     const [rows]: any = await pool.execute(query, params);
-    const rooms = rows.map((r: any) => ({ 
-      ...r, 
-      id: String(r.id), 
-      hotel_id: String(r.hotel_id),
-      images: r.images ? JSON.parse(r.images) : []
+    
+    // YIELD MANAGEMENT LOGIC: Update prices if checkin/checkout provided
+    const rooms = await Promise.all(rows.map(async (r: any) => {
+      let currentPrix = Number(r.prix);
+      
+      if (checkin && checkout) {
+        // Fetch special prices for this room that overlap with the stay
+        const [specialPrices]: any = await pool.execute(
+          'SELECT prix_nuit FROM tarifs_speciaux WHERE chambre_id = ? AND date_debut <= ? AND date_fin >= ? ORDER BY priorite DESC, prix_nuit DESC LIMIT 1',
+          [r.id, checkin, checkin] // For now, we use the price of the first day for simplicity in the list
+        );
+        
+        if (specialPrices.length > 0) {
+          currentPrix = Number(specialPrices[0].prix_nuit);
+        }
+      }
+
+      return { 
+        ...r, 
+        id: String(r.id), 
+        hotel_id: String(r.hotel_id),
+        prix: currentPrix, // Adjusted price
+        original_prix: Number(r.prix),
+        is_special_price: currentPrix !== Number(r.prix),
+        images: r.images ? JSON.parse(r.images) : []
+      };
     }));
+    
     res.json(rooms);
   } catch (err: any) {
     res.status(500).json({ message: 'Erreur lors de la récupération des chambres', error: err.message });
@@ -266,7 +312,7 @@ router.delete('/rooms/:roomId', async (req, res) => {
 
 router.post('/', anyUpload, async (req, res) => {
   try {
-    const { nom, adresse, latitude, longitude, description, gerant_id, stars } = req.body;
+    const { nom, adresse, ville, latitude, longitude, description, gerant_id, stars } = req.body;
     
     // Explicitly check required fields
     if (!nom || !adresse || !gerant_id) {
@@ -291,10 +337,11 @@ router.post('/', anyUpload, async (req, res) => {
     const secondaryImages = imagePaths.length > 1 ? imagePaths.slice(1) : [];
 
     const [result] = await pool.execute(
-      'INSERT INTO hotels (nom, adresse, latitude, longitude, description, stars, gerant_id, image, images, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NOW())',
+      'INSERT INTO hotels (nom, adresse, ville, latitude, longitude, description, stars, gerant_id, image, images, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NOW())',
       [
         nom, 
         adresse, 
+        ville || '',
         parseFloat(latitude) || 6.365, 
         parseFloat(longitude) || 2.418, 
         description || '', 
@@ -316,7 +363,7 @@ router.post('/', anyUpload, async (req, res) => {
 
 router.put('/:id', anyUpload, async (req, res) => {
   try {
-    const { nom, adresse, latitude, longitude, description, stars, existingMainImage, existingImages } = req.body;
+    const { nom, adresse, ville, latitude, longitude, description, stars, existingMainImage, existingImages } = req.body;
     const files = req.files as Express.Multer.File[];
     
     let currentSecondaryImages = [];
@@ -328,8 +375,8 @@ router.put('/:id', anyUpload, async (req, res) => {
 
     const newImagePaths = files ? files.filter(f => f.fieldname === 'room_photos').map(f => `/uploads/${f.filename}`) : [];
     
-    let query = 'UPDATE hotels SET nom = ?, adresse = ?, latitude = ?, longitude = ?, description = ?, stars = ?';
-    let params: any[] = [nom, adresse, latitude, longitude, description, stars];
+    let query = 'UPDATE hotels SET nom = ?, adresse = ?, ville = ?, latitude = ?, longitude = ?, description = ?, stars = ?';
+    let params: any[] = [nom, adresse, ville, latitude, longitude, description, stars];
     
     // Logic for Main Image
     let finalMainImage = existingMainImage || null;

@@ -19,6 +19,7 @@ import {
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 import ConfirmationModal from '../components/common/ConfirmationModal';
+import YieldManagementModal from '../components/dashboard/YieldManagementModal';
 
 const ManageRooms: React.FC = () => {
   const { user } = useAuth();
@@ -42,6 +43,10 @@ const ManageRooms: React.FC = () => {
   const [isConfirmOpen, setIsConfirmOpen] = useState(false);
   const [roomToDelete, setRoomToDelete] = useState<string | null>(null);
   const [isDeleting, setIsDeleting] = useState(false);
+
+  // Yield Management states
+  const [isYieldModalOpen, setIsYieldModalOpen] = useState(false);
+  const [selectedRoomForYield, setSelectedRoomForYield] = useState<Room | null>(null);
 
   // Form states
   const [formData, setFormData] = useState({
@@ -203,6 +208,11 @@ const ManageRooms: React.FC = () => {
     }
   };
 
+  const openYieldModal = (room: Room) => {
+    setSelectedRoomForYield(room);
+    setIsYieldModalOpen(true);
+  };
+
   if (loading) {
     return (
       <div className="flex items-center justify-center h-screen bg-bg-base">
@@ -292,8 +302,16 @@ const ManageRooms: React.FC = () => {
                 <button 
                   onClick={() => handleOpenModal(room)}
                   className="p-2 bg-white/90 backdrop-blur-sm text-text-muted hover:text-primary rounded-xl transition-all hover:scale-110 shadow-sm"
+                  title="Modifier"
                 >
                   <Settings2 className="h-4 w-4" />
+                </button>
+                <button 
+                  onClick={() => openYieldModal(room)}
+                  className="p-2 bg-white/90 backdrop-blur-sm text-text-muted hover:text-emerald-500 rounded-xl transition-all hover:scale-110 shadow-sm"
+                  title="Yield Management"
+                >
+                  <Tag className="h-4 w-4" />
                 </button>
                 <button 
                   onClick={() => handleDelete(room.id)}
@@ -525,6 +543,14 @@ const ManageRooms: React.FC = () => {
         confirmLabel="Supprimer définitivement"
         variant="danger"
       />
+
+      {selectedRoomForYield && (
+        <YieldManagementModal 
+          isOpen={isYieldModalOpen}
+          onClose={() => setIsYieldModalOpen(false)}
+          room={selectedRoomForYield}
+        />
+      )}
     </div>
   );
 };

@@ -17,5 +17,9 @@ export const reviewService = {
   async addReview(review: Omit<Review, 'id' | 'created_at' | 'nom' | 'prenom'>): Promise<string> {
     const res = await api.post('/reviews', review);
     return res.id;
+  },
+
+  async respondToReview(reviewId: string, response: string): Promise<void> {
+    return api.put(`/reviews/${reviewId}/response`, { response });
   }
 };

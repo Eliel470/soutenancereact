@@ -81,10 +81,10 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({ children }) =>
         <main className="p-4 md:p-8 lg:p-10 flex-grow">
           {children}
         </main>
-        <footer className="px-4 md:px-8 lg:px-10 py-6 border-t border-border-base text-[10px] font-black text-text-muted uppercase tracking-widest flex justify-between items-center shrink-0">
-          <span>&copy; 2026 HôteEase / Soutenance SIL</span>
+        <footer className="px-4 md:px-8 lg:px-10 py-6 border-t border-border-base text-[10px] font-black text-text-muted uppercase tracking-widest flex flex-col sm:flex-row justify-between items-center gap-4 shrink-0">
+          <span className="text-center sm:text-left">&copy; 2026 HôteEase / Soutenance SIL</span>
           <div className="flex items-center gap-4">
-             <span className="hidden sm:inline">EPAC - UAC</span>
+             <span className="hidden sm:inline">GASA-UATM</span>
              <span className="text-primary font-black">v1.0</span>
           </div>
         </footer>

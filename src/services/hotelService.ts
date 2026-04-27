@@ -26,6 +26,10 @@ export const hotelService = {
     return api.get(url);
   },
 
+  async getHotelsAdmin(): Promise<Hotel[]> {
+    return api.get('/admin/hotels');
+  },
+
   async getManagerHotels(managerId: string): Promise<Hotel[]> {
     return api.get(`/manager/${managerId}/hotels`);
   },

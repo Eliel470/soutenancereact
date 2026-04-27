@@ -2,16 +2,18 @@ import React, { useEffect, useState } from 'react';
 import { useParams, Link, useSearchParams } from 'react-router-dom';
 import { hotelService } from '../services/hotelService';
 import { Hotel, Room } from '../types';
-import { Star, MapPin, Check, Info, Users, ArrowLeft, Loader2, MessageSquare, ChevronLeft, ChevronRight, X, Bed, Navigation } from 'lucide-react';
+import { Star, MapPin, Check, Info, Users, ArrowLeft, Loader2, MessageSquare, ChevronLeft, ChevronRight, X, Bed, Navigation, MessagesSquare, Send } from 'lucide-react';
 import { formatPrice, getImageUrl } from '../lib/utils';
 import { motion, AnimatePresence } from 'motion/react';
 import { useAuth } from '../contexts/AuthContext';
 import { reservationService } from '../services/reservationService';
 import { reviewService } from '../services/reviewService';
+import { geminiService } from '../services/geminiService';
 import { Review } from '../types';
 import { format } from 'date-fns';
 import { fr } from 'date-fns/locale';
 import { loadStripe } from '@stripe/stripe-js';
+import { Sparkles } from 'lucide-react';
 import { Elements } from '@stripe/react-stripe-js';
 import { CheckoutForm } from '../components/CheckoutForm';
 import { FedaPayCheckout } from '../components/FedaPayCheckout';
@@ -20,6 +22,8 @@ import { Smartphone, CreditCard as CardIcon } from 'lucide-react';
 import { MapContainer, TileLayer, Marker, Popup } from 'react-leaflet';
 import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
+import { api } from '../services/api';
+import { toast } from 'react-hot-toast';
 
 // Fix for default marker icon in Leaflet
 delete (L.Icon.Default.prototype as any)._getIconUrl;
@@ -32,8 +36,11 @@ L.Icon.Default.mergeOptions({
 
 const stripePromise = loadStripe((import.meta as any).env.VITE_STRIPE_PUBLISHABLE_KEY || '');
 
+import { useTitle } from '../hooks/useTitle';
+
 const HotelDetails: React.FC = () => {
   const { id } = useParams<{ id: string }>();
+  useTitle('Détails de l\'établissement');
   const [searchParams] = useSearchParams();
   const [hotel, setHotel] = useState<Hotel | null>(null);
   const [rooms, setRooms] = useState<Room[]>([]);
@@ -50,6 +57,8 @@ const HotelDetails: React.FC = () => {
   const [stayDays, setStayDays] = useState(0);
   const [reviews, setReviews] = useState<Review[]>([]);
   const [reviewsLoading, setReviewsLoading] = useState(false);
+  const [aiSummary, setAiSummary] = useState<string | null>(null);
+  const [isAiSummaryLoading, setIsAiSummaryLoading] = useState(false);
   const [currentImageIndex, setCurrentImageIndex] = useState(0);
   const [clientSecret, setClientSecret] = useState<string | null>(null);
   const [isPaying, setIsPaying] = useState(false);
@@ -58,10 +67,39 @@ const HotelDetails: React.FC = () => {
   const [galleryImgIdx, setGalleryImgIdx] = useState(0);
   const [selectedRoomType, setSelectedRoomType] = useState('');
 
+  // Messaging state
+  const [isMessageModalOpen, setIsMessageModalOpen] = useState(false);
+  const [guestMessage, setGuestMessage] = useState('');
+  const [isMessagingLoading, setIsMessagingLoading] = useState(false);
+
   const imagesToDisplay = hotel ? [
     hotel.image,
     ...(hotel.images || [])
   ].filter(Boolean) as string[] : [];
+
+  const handleSendMessage = async () => {
+    if (!user) {
+      toast.error("Veuillez vous connecter pour envoyer un message");
+      return;
+    }
+    if (!hotel || !guestMessage.trim()) return;
+    setIsMessagingLoading(true);
+    try {
+      await api.post('/manager/messages', {
+        sender_id: user.id,
+        receiver_id: hotel.gerant_id,
+        hotel_id: hotel.id,
+        content: guestMessage
+      });
+      toast.success("Message envoyé à l'hôtel !");
+      setIsMessageModalOpen(false);
+      setGuestMessage('');
+    } catch (err: any) {
+      toast.error(err.message || "Erreur lors de l'envoi du message");
+    } finally {
+      setIsMessagingLoading(false);
+    }
+  };
 
   const nextImage = () => {
     setCurrentImageIndex((prev) => (prev + 1) % imagesToDisplay.length);
@@ -114,31 +152,6 @@ const HotelDetails: React.FC = () => {
     if (!user || !hotel || !bookingRoom || !startDate || !endDate) return;
     if (validateDates()) {
       setIsConfirming(true);
-    }
-  };
-
-  const initializeCardPayment = async () => {
-    if (!user || !hotel || !bookingRoom || !startDate || !endDate) return;
-    setBookingLoading(true);
-    try {
-      const reservationData = {
-        user_id: user.id,
-        hotel_id: hotel.id,
-        chambre_id: bookingRoom.id,
-        date_arrivee: startDate,
-        date_depart: endDate,
-        prix_total: totalPrice,
-        nb_personnes: bookingRoom.capacite
-      };
-      
-      const response = await paymentService.createPaymentIntent(totalPrice, reservationData, 'XOF');
-      setClientSecret(response.clientSecret);
-      setPaymentMethod('card');
-    } catch (error: any) {
-      console.error(error);
-      alert(`Erreur lors de l'initialisation du paiement : ${error.message || "Problème de configuration serveur"}`);
-    } finally {
-      setBookingLoading(false);
     }
   };
 
@@ -207,14 +220,27 @@ const HotelDetails: React.FC = () => {
 
   useEffect(() => {
     const fetchReviews = async () => {
-      if (!id) return;
+      if (!id || !hotel) return;
       setReviewsLoading(true);
-      const data = await reviewService.getHotelReviews(id);
-      setReviews(data);
-      setReviewsLoading(false);
+      try {
+        const data = await reviewService.getHotelReviews(id);
+        setReviews(data);
+        
+        // Generate AI summary if we have reviews
+        if (data.length > 0) {
+          setIsAiSummaryLoading(true);
+          const summary = await geminiService.summarizeReviews(hotel.nom, data);
+          setAiSummary(summary);
+          setIsAiSummaryLoading(false);
+        }
+      } catch (err) {
+        console.error(err);
+      } finally {
+        setReviewsLoading(false);
+      }
     };
-    fetchReviews();
-  }, [id]);
+    if (hotel) fetchReviews();
+  }, [id, hotel]);
 
   if (loading && !hotel) return <div className="p-20 text-center animate-pulse">Chargement des détails de l'établissement...</div>;
   if (!hotel && !loading) return <div className="p-20 text-center">Hôtel introuvable.</div>;
@@ -238,10 +264,10 @@ const HotelDetails: React.FC = () => {
 
       {/* Header */}
       <section className="grid md:grid-cols-2 gap-16 items-start">
-        <div className="space-y-8">
+        <div className="space-y-8 text-center md:text-left">
           <div className="space-y-4">
-            <div className="flex items-center gap-3">
-              <h1 className="text-5xl font-black text-text-main tracking-tighter leading-tight">{hotel.nom}</h1>
+            <div className="flex flex-col md:flex-row items-center gap-3">
+              <h1 className="text-4xl md:text-5xl font-black text-text-main tracking-tighter leading-tight">{hotel.nom}</h1>
               {hotel.avg_rating && (
                 <div className="flex items-center gap-1.5 px-3 py-1.5 bg-amber-50 rounded-2xl border border-amber-100 text-amber-600 font-extrabold text-xs">
                   <Star className="h-4 w-4 fill-amber-500" />
@@ -250,22 +276,50 @@ const HotelDetails: React.FC = () => {
                 </div>
               )}
             </div>
-            <p className="flex items-center gap-2 text-text-muted text-sm font-medium">
-              <MapPin className="h-4 w-4 text-primary" /> {hotel.adresse}
+            <p className="flex flex-wrap items-center justify-center md:justify-start gap-4 text-text-muted text-sm font-medium">
+              <span className="flex items-center gap-2">
+                <MapPin className="h-4 w-4 text-primary" /> {hotel.adresse}
+              </span>
               {hotel.latitude && hotel.longitude && (
                 <button 
                   onClick={() => window.open(`https://www.google.com/maps/dir/?api=1&destination=${hotel.latitude},${hotel.longitude}`, '_blank')}
-                  className="flex items-center gap-1 ml-2 text-primary hover:underline font-bold text-xs"
+                  className="flex items-center gap-1 text-primary hover:underline font-bold text-xs"
                 >
                   <Navigation className="h-3 w-3" /> GPS
                 </button>
               )}
+              <button 
+                onClick={() => setIsMessageModalOpen(true)}
+                className="flex items-center gap-2 px-3 py-1.5 bg-indigo-50 text-indigo-600 rounded-xl hover:bg-indigo-600 hover:text-white transition-all text-[10px] font-black uppercase tracking-widest border border-indigo-100"
+              >
+                <MessagesSquare className="h-3.5 w-3.5" /> Contacter
+              </button>
             </p>
           </div>
 
-          <p className="text-lg text-text-muted leading-relaxed font-medium border-l-4 border-primary/20 pl-6">
+          <p className="text-lg text-text-muted leading-relaxed font-medium border-l-4 md:border-l-4 border-primary/20 pl-6 text-left md:text-left">
             {hotel.description}
           </p>
+
+          <div className="flex flex-wrap justify-center md:justify-start gap-4 pt-6">
+            <button 
+              onClick={() => {
+                const el = document.getElementById('availability-checker');
+                el?.scrollIntoView({ behavior: 'smooth' });
+              }}
+              className="px-8 py-4 bg-primary text-white rounded-2xl font-black text-[10px] uppercase tracking-widest hover:bg-indigo-700 transition-all shadow-xl shadow-primary/20 active:scale-95 flex items-center gap-2"
+            >
+              <Bed className="h-4 w-4" /> Réserver mon séjour
+            </button>
+            <a 
+              href={`https://www.google.com/maps/dir/?api=1&destination=${hotel.latitude},${hotel.longitude}`}
+              target="_blank"
+              rel="noreferrer"
+              className="px-8 py-4 bg-white border border-border-base text-text-main rounded-2xl font-black text-[10px] uppercase tracking-widest hover:border-primary hover:text-primary transition-all shadow-sm active:scale-95 flex items-center gap-2"
+            >
+              <Navigation className="h-4 w-4 text-primary" /> Voir l'itinéraire
+            </a>
+          </div>
         </div>
 
         <div className="relative rounded-card overflow-hidden border border-border-base shadow-2xl h-[500px] bg-gray-100 group">
@@ -762,9 +816,10 @@ const HotelDetails: React.FC = () => {
                       <FedaPayCheckout 
                         amount={totalPrice}
                         userDetails={{
-                          nom: user?.nom || '',
-                          prenom: user?.prenom || '',
-                          email: user?.email || ''
+                          nom: user?.nom || profile?.nom || '',
+                          prenom: user?.prenom || profile?.prenom || '',
+                          email: user?.email || profile?.email || '',
+                          phone: profile?.phone || ''
                         }}
                         reservationData={{
                           user_id: user?.id,
@@ -786,7 +841,7 @@ const HotelDetails: React.FC = () => {
                         
                         <div className="grid grid-cols-1 gap-3">
                           <button
-                            onClick={initializeCardPayment}
+                            onClick={() => setPaymentMethod('mobile')}
                             disabled={bookingLoading}
                             className="flex items-center gap-4 p-5 bg-white border-2 border-border-base rounded-2xl hover:border-primary hover:bg-primary/5 transition-all group disabled:opacity-50"
                           >
@@ -794,8 +849,8 @@ const HotelDetails: React.FC = () => {
                               {bookingLoading ? <Loader2 className="h-6 w-6 animate-spin" /> : <CardIcon className="h-6 w-6" />}
                             </div>
                             <div className="text-left">
-                              <p className="font-black text-sm text-text-main uppercase tracking-tight">Carte Bancaire</p>
-                              <p className="text-[9px] text-text-muted font-bold uppercase">VISA, Mastercard, Amex</p>
+                              <p className="font-black text-sm text-text-main uppercase tracking-tight">Carte Bancaire (FedaPay)</p>
+                              <p className="text-[9px] text-text-muted font-bold uppercase">VISA, Mastercard via FedaPay</p>
                             </div>
                           </button>
 
@@ -808,7 +863,7 @@ const HotelDetails: React.FC = () => {
                             </div>
                             <div className="text-left">
                               <p className="font-black text-sm text-text-main uppercase tracking-tight">Mobile Money</p>
-                              <p className="text-[9px] text-text-muted font-bold uppercase">MTN, Moov, Orange</p>
+                              <p className="text-[9px] text-text-muted font-bold uppercase">MTN, Moov, Orange, Celtiis</p>
                             </div>
                           </button>
                         </div>
@@ -881,7 +936,7 @@ const HotelDetails: React.FC = () => {
       )}
 
       {/* Reviews Section */}
-      <section className="space-y-10 pt-16 border-t border-border-base">
+      <section id="reviews" className="space-y-10 pt-16 border-t border-border-base">
         <div className="flex flex-col md:flex-row justify-between items-end gap-6">
           <div className="space-y-1">
             <div className="text-[10px] font-black text-amber-500 uppercase tracking-widest">Expériences clients</div>
@@ -900,6 +955,36 @@ const HotelDetails: React.FC = () => {
             <span className="text-[10px] font-black text-amber-700 uppercase tracking-widest">{reviews.length} avis vérifiés</span>
           </div>
         </div>
+
+        {/* AI Summary Box */}
+        {(isAiSummaryLoading || aiSummary) && (
+          <motion.div 
+            initial={{ opacity: 0, y: 20 }}
+            animate={{ opacity: 1, y: 0 }}
+            className="p-10 bg-gradient-to-br from-indigo-50 via-white to-primary/5 rounded-[3rem] border border-indigo-100 shadow-sm relative overflow-hidden group"
+          >
+            <div className="absolute top-0 right-0 p-8 opacity-20 group-hover:rotate-12 transition-transform duration-700">
+              <Sparkles className="h-24 w-24 text-primary" />
+            </div>
+            <div className="relative space-y-6">
+              <div className="flex items-center gap-3 px-4 py-2 bg-white/60 backdrop-blur-md rounded-full w-fit border border-indigo-100/50">
+                <Sparkles className="h-4 w-4 text-primary animate-pulse" />
+                <span className="text-[10px] font-black text-primary uppercase tracking-widest">Synthèse Intelligente par IA</span>
+              </div>
+              
+              {isAiSummaryLoading ? (
+                <div className="space-y-3">
+                  <div className="h-4 bg-indigo-100 rounded-full animate-pulse w-3/4" />
+                  <div className="h-4 bg-indigo-100 rounded-full animate-pulse w-1/2" />
+                </div>
+              ) : (
+                <p className="text-xl font-bold text-slate-800 leading-relaxed italic pr-12">
+                  "{aiSummary}"
+                </p>
+              )}
+            </div>
+          </motion.div>
+        )}
 
         {reviewsLoading ? (
           <div className="flex justify-center p-12">
@@ -941,6 +1026,67 @@ const HotelDetails: React.FC = () => {
           </div>
         )}
       </section>
+
+      {/* Message Modal */}
+      <AnimatePresence>
+        {isMessageModalOpen && (
+          <div className="fixed inset-0 z-[110] flex items-center justify-center p-4">
+            <motion.div 
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              className="absolute inset-0 bg-text-main/60 backdrop-blur-sm"
+              onClick={() => setIsMessageModalOpen(false)}
+            />
+            <motion.div 
+              initial={{ opacity: 0, scale: 0.95, y: 20 }}
+              animate={{ opacity: 1, scale: 1, y: 0 }}
+              exit={{ opacity: 0, scale: 0.95, y: 20 }}
+              className="relative w-full max-w-lg bg-white rounded-[2.5rem] shadow-2xl overflow-hidden"
+            >
+              <div className="px-10 py-8 border-b border-border-base flex justify-between items-center bg-indigo-900 text-white">
+                <div>
+                  <h2 className="text-xl font-black uppercase tracking-tight">Contacter l'Hôtel</h2>
+                  <p className="text-[10px] opacity-70 font-black uppercase tracking-widest">{hotel?.nom}</p>
+                </div>
+                <button onClick={() => setIsMessageModalOpen(false)} className="p-2 hover:bg-white/10 rounded-full transition-colors">
+                  <X className="h-6 w-6" />
+                </button>
+              </div>
+              
+              <div className="p-10 space-y-6">
+                <div className="p-6 bg-blue-50 rounded-2xl border border-blue-100 flex gap-4">
+                  <div className="p-2.5 bg-blue-100 text-blue-600 rounded-xl h-fit">
+                    <Info className="h-5 w-5" />
+                  </div>
+                  <p className="text-xs font-medium text-blue-800 leading-relaxed">
+                    Posez vos questions sur les équipements, l'accès ou vos besoins spécifiques. L'assistant intelligent de l'hôtel peut vous répondre très rapidement.
+                  </p>
+                </div>
+
+                <div className="space-y-4">
+                  <label className="text-[10px] font-black text-text-muted uppercase tracking-widest px-2">Votre Message</label>
+                  <textarea 
+                    value={guestMessage}
+                    onChange={(e) => setGuestMessage(e.target.value)}
+                    placeholder="Ex: Bonjour, avez-vous un lit bébé disponible ? Est-il possible de faire un late check-out ?"
+                    className="w-full h-40 bg-bg-base/50 border border-border-base rounded-[2rem] p-6 text-sm font-medium focus:ring-2 focus:ring-primary/10 outline-none transition-all resize-none"
+                  />
+                </div>
+
+                <button 
+                  onClick={handleSendMessage}
+                  disabled={isMessagingLoading || !guestMessage.trim()}
+                  className="w-full flex items-center justify-center gap-3 px-6 py-4 bg-primary text-white rounded-button font-black text-xs uppercase tracking-[0.2em] shadow-xl shadow-primary/20 hover:bg-primary/90 transition-all disabled:opacity-50"
+                >
+                  {isMessagingLoading ? <Loader2 className="h-5 w-5 animate-spin" /> : <Send className="h-5 w-5" />}
+                  Envoyer mon message
+                </button>
+              </div>
+            </motion.div>
+          </div>
+        )}
+      </AnimatePresence>
     </div>
   );
 };

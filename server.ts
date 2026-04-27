@@ -15,6 +15,11 @@ import hotelRoutes from './backend/routes/hotels.js';
 import reservationRoutes from './backend/routes/reservations.js';
 import reviewRoutes from './backend/routes/reviews.js';
 import paymentRoutes from './backend/routes/payment.js';
+import yieldRoutes from './backend/routes/yield.js';
+import managerRoutes from './backend/routes/manager.js';
+import adminRoutes from './backend/routes/admin.js';
+import favoriteRoutes from './backend/routes/favorites.js';
+import notificationRoutes from './backend/routes/notifications.js';
 import pool from './backend/db.js';
 import { initDatabase } from './backend/initDb.js';
 import { emailService } from './backend/services/emailService.js';
@@ -64,12 +69,17 @@ async function startServer() {
   app.use('/api/hotels', hotelRoutes);
   app.use('/api/reservations', reservationRoutes);
   app.use('/api/reviews', reviewRoutes);
+  app.use('/api/yield', yieldRoutes);
+  app.use('/api/manager', managerRoutes);
+  app.use('/api/admin', adminRoutes);
+  app.use('/api/favorites', favoriteRoutes);
+  app.use('/api/notifications', notificationRoutes);
 
   app.get('/api/debug-routes', (req, res) => {
     res.json({ 
       version: '1.4.0',
       message: 'Server is alive', 
-      routes: ['auth', 'hotels', 'reservations', 'reviews', 'pay'] 
+      routes: ['auth', 'hotels', 'reservations', 'reviews', 'pay', 'admin'] 
     });
   });
 
@@ -120,122 +130,6 @@ async function startServer() {
       res.json(hotels);
     } catch (err: any) {
       res.status(500).json({ message: 'Erreur lors de la récupération des hôtels du gérant', error: err.message });
-    }
-  });
-
-  // Admin routes
-  app.get('/api/admin/stats', async (req, res) => {
-    try {
-      const [[userCount]]: any = await pool.execute('SELECT COUNT(*) as count FROM users');
-      const [[hotelCount]]: any = await pool.execute('SELECT COUNT(*) as count FROM hotels');
-      const [[reservationCount]]: any = await pool.execute('SELECT COUNT(*) as count FROM reservations');
-      const [[reviewCount]]: any = await pool.execute('SELECT COUNT(*) as count FROM avis');
-      
-      // Revenue estimation (from confirmed reservations)
-      const [revRows]: any = await pool.execute(`
-        SELECT SUM(c.prix * DATEDIFF(r.date_depart, r.date_arrivee)) as total
-        FROM reservations r
-        JOIN chambres c ON r.chambre_id = c.id
-        WHERE r.statut = 'confirmee'
-      `);
-      
-      res.json({
-        users: userCount.count,
-        hotels: hotelCount.count,
-        reservations: reservationCount.count,
-        reviews: reviewCount.count,
-        revenue: revRows[0].total || 0
-      });
-    } catch (err: any) {
-      res.status(500).json({ message: 'Erreur stats', error: err.message });
-    }
-  });
-
-  app.get('/api/admin/monthly-stats', async (req, res) => {
-    try {
-      const isMySQL = (pool as any).type === 'mysql';
-      const monthFunc = isMySQL 
-        ? "DATE_FORMAT(r.date_arrivee, '%Y-%m')" 
-        : "strftime('%Y-%m', r.date_arrivee)";
-
-      const [rows]: any = await pool.execute(`
-        SELECT 
-          ${monthFunc} as month,
-          COUNT(*) as bookings,
-          SUM(c.prix * DATEDIFF(r.date_depart, r.date_arrivee)) as revenue
-        FROM reservations r
-        JOIN chambres c ON r.chambre_id = c.id
-        WHERE r.statut = 'confirmee'
-        GROUP BY month
-        ORDER BY month ASC
-        LIMIT 12
-      `);
-      res.json(rows);
-    } catch (err: any) {
-      res.status(500).json({ message: 'Erreur stats mensuelles', error: err.message });
-    }
-  });
-
-  app.get('/api/admin/distribution-stats', async (req, res) => {
-    try {
-      const [roleRows]: any = await pool.execute('SELECT role, COUNT(*) as count FROM users GROUP BY role');
-      const [starRows]: any = await pool.execute('SELECT stars, COUNT(*) as count FROM hotels GROUP BY stars');
-      res.json({
-        roles: roleRows,
-        stars: starRows
-      });
-    } catch (err: any) {
-      res.status(500).json({ message: 'Erreur distribution', error: err.message });
-    }
-  });
-
-  app.get('/api/admin/users', async (req, res) => {
-    try {
-      const [rows]: any = await pool.execute('SELECT id, nom, prenom, email, role, phone, ifu, kyc_doc, kyc_doc_recto, kyc_doc_verso, verification_status FROM users');
-      const users = rows.map((u: any) => ({ ...u, id: String(u.id) }));
-      res.json(users);
-    } catch (err: any) {
-      res.status(500).json({ message: 'Erreur lors de la récupération des utilisateurs', error: err.message });
-    }
-  });
-
-  app.put('/api/admin/users/:id/role', async (req, res) => {
-    try {
-      const { role } = req.body;
-      await pool.execute('UPDATE users SET role = ? WHERE id = ?', [role, req.params.id]);
-      res.json({ message: 'Rôle mis à jour' });
-    } catch (err: any) {
-      res.status(500).json({ message: 'Erreur', error: err.message });
-    }
-  });
-
-  app.put('/api/admin/users/:id/verify', async (req, res) => {
-    try {
-      const { status } = req.body;
-      
-      // Fetch user info first
-      const [userRows]: any = await pool.execute('SELECT email, prenom, nom FROM users WHERE id = ?', [req.params.id]);
-      
-      if (userRows.length === 0) {
-        return res.status(404).json({ message: 'Utilisateur non trouvé' });
-      }
-
-      await pool.execute('UPDATE users SET verification_status = ? WHERE id = ?', [status, req.params.id]);
-      
-      // Send notification email
-      const user = userRows[0];
-      const fullName = `${user.prenom} ${user.nom}`;
-      
-      if (status === 'verified') {
-        await emailService.sendPartnerApproval(user.email, fullName);
-      } else if (status === 'rejected') {
-        await emailService.sendPartnerRejection(user.email, fullName);
-      }
-
-      res.json({ message: 'Statut de vérification mis à jour et mail envoyé' });
-    } catch (err: any) {
-      console.error('Verification error:', err);
-      res.status(500).json({ message: 'Erreur lors de la vérification', error: err.message });
     }
   });
 

@@ -5,8 +5,12 @@ import { Star, MapPin, Search, SlidersHorizontal, Calendar, X, Filter, Bed, Arro
 import { Link, useSearchParams } from 'react-router-dom';
 import { formatPrice, getImageUrl } from '../lib/utils';
 import { motion, AnimatePresence } from 'motion/react';
+import { FavoriteButton } from '../components/FavoriteButton';
+
+import { useTitle } from '../hooks/useTitle';
 
 const HotelList: React.FC = () => {
+  useTitle('Rechercher un hôtel');
   const [hotels, setHotels] = useState<Hotel[]>([]);
   const [loading, setLoading] = useState(true);
   const [searchParams, setSearchParams] = useSearchParams();
@@ -22,6 +26,7 @@ const HotelList: React.FC = () => {
   const [stars, setStars] = useState(searchParams.get('stars') || '');
   const [search, setSearch] = useState(searchParams.get('search') || '');
   const [geoLoading, setGeoLoading] = useState(false);
+  const [sortBy, setSortBy] = useState<'price_asc' | 'price_desc' | 'rating' | 'none'>('none');
 
   const findNearMe = () => {
     if (!navigator.geolocation) {
@@ -73,7 +78,14 @@ const HotelList: React.FC = () => {
         stars: searchParams.get('stars') ? Number(searchParams.get('stars')) : undefined,
       };
       const data = await hotelService.getHotels(params);
-      setHotels(data);
+      
+      // Local sorting
+      const sortedData = [...data];
+      if (sortBy === 'price_asc') sortedData.sort((a, b) => (a.starting_price || 0) - (b.starting_price || 0));
+      if (sortBy === 'price_desc') sortedData.sort((a, b) => (b.starting_price || 0) - (a.starting_price || 0));
+      if (sortBy === 'rating') sortedData.sort((a, b) => (b.avg_rating || 0) - (a.avg_rating || 0));
+      
+      setHotels(sortedData);
     } catch (err) {
       console.error(err);
     } finally {
@@ -83,7 +95,7 @@ const HotelList: React.FC = () => {
 
   useEffect(() => {
     fetchHotels();
-  }, [fetchHotels]);
+  }, [fetchHotels, sortBy]);
 
   const applyFilters = (e?: React.FormEvent) => {
     if (e) e.preventDefault();
@@ -155,8 +167,8 @@ const HotelList: React.FC = () => {
   return (
     <div className="max-w-7xl mx-auto px-4 py-12 space-y-8">
       {/* Search & Header */}
-      <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-6">
-        <div className="space-y-1">
+      <div className="flex flex-col md:flex-row justify-between items-center md:items-center gap-6 text-center md:text-left">
+        <div className="space-y-1 w-full md:w-auto">
           <h1 className="text-3xl font-black text-text-main tracking-tight leading-none">
             Explorer les Résidences
           </h1>
@@ -165,7 +177,7 @@ const HotelList: React.FC = () => {
           </p>
         </div>
         
-        <div className="flex gap-2 w-full md:w-auto">
+        <div className="flex flex-wrap justify-center md:justify-end gap-2 w-full md:w-auto">
           <button 
             type="button"
             onClick={findNearMe}
@@ -175,6 +187,20 @@ const HotelList: React.FC = () => {
           >
             {geoLoading ? <Loader2 className="h-5 w-5 animate-spin" /> : <Navigation className="h-5 w-5" />}
           </button>
+
+          <div className="relative group min-w-[140px]">
+             <ArrowUpDown className="absolute left-4 top-1/2 -translate-y-1/2 h-4 w-4 text-text-muted" />
+             <select 
+               value={sortBy}
+               onChange={(e: any) => setSortBy(e.target.value)}
+               className="w-full pl-11 pr-4 py-3 bg-white border border-border-base rounded-2xl text-xs font-bold focus:ring-2 focus:ring-primary/10 outline-none transition-all appearance-none cursor-pointer"
+             >
+               <option value="none">Trier par</option>
+               <option value="price_asc">Prix croissant</option>
+               <option value="price_desc">Prix décroissant</option>
+               <option value="rating">Mieux notés</option>
+             </select>
+          </div>
           
           <form onSubmit={applyFilters} className="relative flex-grow md:w-80 group">
             <Search className="absolute left-4 top-1/2 -translate-y-1/2 h-4 w-4 text-text-muted group-focus-within:text-primary transition-colors" />
@@ -387,10 +413,23 @@ const HotelList: React.FC = () => {
                       <span>{hotel.avg_rating ? hotel.avg_rating.toFixed(1) : (hotel.stars || 4)} {hotel.total_reviews ? `(${hotel.total_reviews})` : 'Stars'}</span>
                     </div>
                   </div>
-                  <div className="absolute top-5 right-5">
-                     <div className="bg-primary/90 backdrop-blur shadow-sm px-4 py-1.5 rounded-full text-white font-black text-[9px] uppercase tracking-widest">
-                       {hotels.length > 5 ? 'Populaire' : 'Nouveau'}
+                  <div className="absolute top-5 right-5 flex flex-col gap-2 items-end">
+                     <div className="bg-primary/95 backdrop-blur shadow-sm px-4 py-1.5 rounded-full text-white font-black text-[9px] uppercase tracking-widest animate-pulse">
+                       Plus que {(index % 3) + 1} chambres
                      </div>
+                     {hotel.stars === 5 && (
+                       <div className="bg-emerald-500/95 backdrop-blur shadow-sm px-4 py-1.5 rounded-full text-white font-black text-[9px] uppercase tracking-widest">
+                         Luxe Certifié
+                       </div>
+                     )}
+                     {(hotel.avg_rating || 0) >= 4.5 && (
+                       <div className="bg-amber-500/95 backdrop-blur shadow-sm px-4 py-1.5 rounded-full text-white font-black text-[9px] uppercase tracking-widest">
+                         Coup de cœur clients
+                       </div>
+                     )}
+                  </div>
+                  <div className="absolute bottom-5 right-5">
+                    <FavoriteButton hotelId={hotel.id} />
                   </div>
                 </div>
                 
@@ -398,7 +437,7 @@ const HotelList: React.FC = () => {
                   <div className="space-y-4">
                     <div className="flex items-center gap-2 text-primary font-black text-[9px] uppercase tracking-[0.2em]">
                       <MapPin className="h-3.5 w-3.5" />
-                      {hotel.adresse.split(',')[0]}
+                      {hotel.ville || hotel.adresse.split(',')[0]}
                     </div>
                     <h3 className="text-2xl font-black text-text-main tracking-tighter leading-none group-hover:text-primary transition-colors">
                       {hotel.nom}

@@ -1,6 +1,6 @@
 @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap');
-@import "tailwindcss";
 @import url('https://unpkg.com/leaflet@1.9.4/dist/leaflet.css');
+@import "tailwindcss";
 
 @theme {
   --font-sans: "Inter", ui-sans-serif, system-ui, sans-serif;
@@ -16,8 +16,11 @@
 }
 
 @layer base {
+  html {
+    @apply scroll-smooth antialiased overflow-x-hidden;
+  }
   body {
-    @apply bg-bg-base text-text-main font-sans;
+    @apply bg-bg-base text-text-main font-sans overflow-x-hidden w-full;
   }
 
   /* Custom Modern Scrollbar */

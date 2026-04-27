@@ -103,6 +103,8 @@ const CreateHotel: React.FC = () => {
     nom: '',
     description: '',
     adresse: '',
+    ville: '',
+    fedapay_account_id: '',
   });
   const [imageFiles, setImageFiles] = useState<File[]>([]);
   const [previews, setPreviews] = useState<string[]>([]);
@@ -148,6 +150,8 @@ const CreateHotel: React.FC = () => {
       data.append('nom', formData.nom);
       data.append('description', formData.description);
       data.append('adresse', formData.adresse);
+      data.append('ville', formData.ville || '');
+      data.append('fedapay_account_id', formData.fedapay_account_id);
       data.append('gerant_id', user.id);
       data.append('latitude', String(position?.lat || 6.365));
       data.append('longitude', String(position?.lng || 2.418));
@@ -240,6 +244,21 @@ const CreateHotel: React.FC = () => {
                       className="w-full px-4 py-3 bg-gray-50 border border-border-base rounded-button focus:outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary transition-all text-sm font-medium"
                       placeholder="Décrivez votre hôtel, ses services et son ambiance..."
                     />
+                  </div>
+
+                  <div className="space-y-1.5 md:col-span-2">
+                    <label className="text-[10px] font-black text-text-muted uppercase tracking-widest px-1 flex items-center gap-2">
+                      ID de Compte FedaPay 
+                      <span className="text-[8px] bg-emerald-50 text-emerald-600 px-1.5 py-0.5 rounded uppercase tracking-tighter">Optionnel</span>
+                    </label>
+                    <input
+                      type="text"
+                      placeholder="Ex: 5642"
+                      value={formData.fedapay_account_id}
+                      onChange={(e) => setFormData({...formData, fedapay_account_id: e.target.value})}
+                      className="w-full px-4 py-3 bg-gray-50 border border-border-base rounded-button focus:outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary transition-all text-sm font-bold"
+                    />
+                    <p className="text-[9px] text-text-muted font-medium px-1 italic">Nécessaire pour recevoir vos fonds directement via Marketplace.</p>
                   </div>
 
                   <div className="space-y-1.5 md:col-span-2">

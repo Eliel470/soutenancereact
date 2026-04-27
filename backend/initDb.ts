@@ -120,6 +120,7 @@ export const initDatabase = async () => {
         stars int DEFAULT 3,
         gerant_id ${isMySQL ? 'bigint UNSIGNED' : 'INTEGER'} NOT NULL,
         images text DEFAULT NULL,
+        instructions_ia text DEFAULT NULL,
         created_at timestamp NULL DEFAULT NULL,
         updated_at timestamp NULL DEFAULT NULL
         ${primaryKey}
@@ -158,8 +159,9 @@ export const initDatabase = async () => {
         chambre_id ${isMySQL ? 'bigint UNSIGNED' : 'INTEGER'} NOT NULL,
         date_arrivee date NOT NULL,
         date_depart date NOT NULL,
-        statut ${enumType('statut', ['en_attente','confirmee','annulee'], 'en_attente')},
+        statut ${enumType('statut', ['en_attente','confirmee','annulee', 'refusee', 'terminee'], 'en_attente')},
         demande_speciale text,
+        rejection_reason text DEFAULT NULL,
         prix_total decimal(10,2) DEFAULT NULL,
         nb_personnes int DEFAULT 1,
         created_at timestamp NULL DEFAULT NULL,
@@ -260,6 +262,26 @@ export const initDatabase = async () => {
       )${schemaSuffix}
     `);
 
+    // Messages Table
+    await createTable('messages', `
+      CREATE TABLE IF NOT EXISTS messages (
+        id ${idType},
+        sender_id ${isMySQL ? 'bigint UNSIGNED' : 'INTEGER'} NOT NULL,
+        receiver_id ${isMySQL ? 'bigint UNSIGNED' : 'INTEGER'} NOT NULL,
+        hotel_id ${isMySQL ? 'bigint UNSIGNED' : 'INTEGER'} NOT NULL,
+        content text NOT NULL,
+        is_read tinyint(1) NOT NULL DEFAULT '0',
+        created_at timestamp NULL DEFAULT NULL
+        ${primaryKey}
+        ${indexKey('messages_sender_id_foreign', 'sender_id')}
+        ${indexKey('messages_receiver_id_foreign', 'receiver_id')}
+        ${indexKey('messages_hotel_id_foreign', 'hotel_id')}
+        ${isMySQL ? ', CONSTRAINT messages_sender_id_fk FOREIGN KEY (sender_id) REFERENCES users(id) ON DELETE CASCADE' : ''}
+        ${isMySQL ? ', CONSTRAINT messages_receiver_id_fk FOREIGN KEY (receiver_id) REFERENCES users(id) ON DELETE CASCADE' : ''}
+        ${isMySQL ? ', CONSTRAINT messages_hotel_id_fk FOREIGN KEY (hotel_id) REFERENCES hotels(id) ON DELETE CASCADE' : ''}
+      )${schemaSuffix}
+    `);
+
     // Migrations Table
     await createTable('migrations', `
       CREATE TABLE IF NOT EXISTS migrations (
@@ -288,11 +310,14 @@ export const initDatabase = async () => {
         reservation_id ${isMySQL ? 'bigint UNSIGNED' : 'INTEGER'} NOT NULL,
         montant decimal(10,2) NOT NULL,
         methode ${enumType('methode', ['cash','mobile_money','carte'], 'cash')},
-        statut ${enumType('statut', ['en_attente','paye','echoue'], 'en_attente')},
+        statut ${enumType('statut', ['en_attente','paye','echoue','rembourse'], 'en_attente')},
+        transaction_id varchar(191) DEFAULT NULL,
+        provider varchar(50) DEFAULT 'fedapay',
         created_at timestamp NULL DEFAULT NULL,
         updated_at timestamp NULL DEFAULT NULL
         ${primaryKey}
         ${indexKey('paiements_reservation_id_foreign', 'reservation_id')}
+        ${indexKey('paiements_transaction_id_index', 'transaction_id')}
       )${schemaSuffix}
     `);
 
@@ -319,10 +344,97 @@ export const initDatabase = async () => {
       )${schemaSuffix}
     `);
 
+    // Notifications Table
+    await createTable('notifications', `
+      CREATE TABLE IF NOT EXISTS notifications (
+        id ${idType},
+        user_id ${isMySQL ? 'bigint UNSIGNED' : 'INTEGER'} NOT NULL,
+        title varchar(191) NOT NULL,
+        message text NOT NULL,
+        type ${enumType('type', ['info', 'success', 'warning', 'error'], 'info')},
+        is_read tinyint(1) NOT NULL DEFAULT '0',
+        created_at timestamp NULL DEFAULT NULL
+        ${primaryKey}
+        ${indexKey('notifications_user_id_foreign', 'user_id')}
+        ${isMySQL ? ', CONSTRAINT notifications_user_id_fk FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE' : ''}
+      )${schemaSuffix}
+    `);
+
+    // Favoris Table
+    await createTable('favoris', `
+      CREATE TABLE IF NOT EXISTS favoris (
+        id ${idType},
+        user_id ${isMySQL ? 'bigint UNSIGNED' : 'INTEGER'} NOT NULL,
+        hotel_id ${isMySQL ? 'bigint UNSIGNED' : 'INTEGER'} NOT NULL,
+        created_at timestamp NULL DEFAULT NULL
+        ${primaryKey}
+        ${indexKey('favoris_user_id_foreign', 'user_id')}
+        ${indexKey('favoris_hotel_id_foreign', 'hotel_id')}
+        ${isMySQL ? ', CONSTRAINT favoris_user_id_fk FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE' : ''}
+        ${isMySQL ? ', CONSTRAINT favoris_hotel_id_fk FOREIGN KEY (hotel_id) REFERENCES hotels(id) ON DELETE CASCADE' : ''}
+      )${schemaSuffix}
+    `);
+
     // Migrations Sync
+    const migratePaiements = async () => {
+      const isMySQL = (pool as any).type === 'mysql';
+      const [columns]: any = isMySQL 
+        ? await pool.execute('SHOW COLUMNS FROM paiements')
+        : await pool.execute('PRAGMA table_info(paiements)');
+      const columnNames = columns.map((c: any) => isMySQL ? c.Field : c.name);
+      
+      if (!columnNames.includes('transaction_id')) {
+        console.log('⚡ Migration : Ajout de la colonne "transaction_id" à la table paiements');
+        await pool.execute('ALTER TABLE paiements ADD COLUMN transaction_id varchar(191) DEFAULT NULL');
+      }
+      if (!columnNames.includes('provider')) {
+        console.log('⚡ Migration : Ajout de la colonne "provider" à la table paiements');
+        await pool.execute("ALTER TABLE paiements ADD COLUMN provider varchar(50) DEFAULT 'fedapay'");
+      }
+    };
+    await migratePaiements();
+
     await migrateTable('users');
     await migrateTable('hotels');
     await migrateTable('chambres');
+
+    // Yield Management: Tarifs Spéciaux
+    await createTable('tarifs_speciaux', `
+      CREATE TABLE IF NOT EXISTS tarifs_speciaux (
+        id ${idType},
+        chambre_id ${isMySQL ? 'bigint UNSIGNED' : 'INTEGER'} NOT NULL,
+        date_debut date NOT NULL,
+        date_fin date NOT NULL,
+        prix_nuit decimal(10,2) NOT NULL,
+        priorite int DEFAULT 1,
+        created_at timestamp NULL DEFAULT NULL,
+        updated_at timestamp NULL DEFAULT NULL
+        ${primaryKey}
+        ${isMySQL ? ', CONSTRAINT tarifs_speciaux_chambre_id_fk FOREIGN KEY (chambre_id) REFERENCES chambres(id) ON DELETE CASCADE' : ', FOREIGN KEY (chambre_id) REFERENCES chambres(id) ON DELETE CASCADE'}
+      )${schemaSuffix}
+    `);
+
+    // Feedback & Reputation Review
+    await createTable('reviews', `
+      CREATE TABLE IF NOT EXISTS reviews (
+        id ${idType},
+        reservation_id ${isMySQL ? 'bigint UNSIGNED' : 'INTEGER'} NOT NULL,
+        user_id ${isMySQL ? 'bigint UNSIGNED' : 'INTEGER'} NOT NULL,
+        hotel_id ${isMySQL ? 'bigint UNSIGNED' : 'INTEGER'} NOT NULL,
+        rating int NOT NULL,
+        comment text,
+        reponse_gerant text,
+        created_at timestamp NULL DEFAULT NULL,
+        updated_at timestamp NULL DEFAULT NULL
+        ${primaryKey}
+        ${indexKey('reviews_reservation_id_foreign', 'reservation_id')}
+        ${indexKey('reviews_user_id_foreign', 'user_id')}
+        ${indexKey('reviews_hotel_id_foreign', 'hotel_id')}
+        ${isMySQL ? ', CONSTRAINT reviews_reservation_id_fk FOREIGN KEY (reservation_id) REFERENCES reservations(id) ON DELETE CASCADE' : ', FOREIGN KEY (reservation_id) REFERENCES reservations(id) ON DELETE CASCADE'}
+        ${isMySQL ? ', CONSTRAINT reviews_user_id_fk FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE' : ', FOREIGN KEY (user_id) REFERENCES users(id)'}
+        ${isMySQL ? ', CONSTRAINT reviews_hotel_id_fk FOREIGN KEY (hotel_id) REFERENCES hotels(id) ON DELETE CASCADE' : ', FOREIGN KEY (hotel_id) REFERENCES hotels(id) ON DELETE CASCADE'}
+      )${schemaSuffix}
+    `);
 
     // Sessions Table
     await createTable('sessions', `
@@ -339,10 +451,38 @@ export const initDatabase = async () => {
       )${schemaSuffix}
     `);
 
+    // Settings Table
+    await createTable('settings', `
+      CREATE TABLE IF NOT EXISTS settings (
+        id ${idType},
+        \`key\` varchar(191) NOT NULL,
+        value text NOT NULL,
+        description text,
+        created_at timestamp NULL DEFAULT NULL,
+        updated_at timestamp NULL DEFAULT NULL
+        ${primaryKey}
+        ${uniqueKey('settings_key_unique', '`key`')}
+      )${schemaSuffix}
+    `);
+
     // --- SEED DATA ---
     const [[userCount]]: any = await pool.execute('SELECT COUNT(*) as count FROM users');
     if (userCount.count === 0) {
       console.log('🌱 Ajout des données de test...');
+      
+      // Default settings
+      await pool.execute(
+        "INSERT INTO settings (\`key\`, value, description) VALUES (?, ?, ?)",
+        ["commission_rate", "0.15", "Taux de commission plateforme (0.15 = 15%)"]
+      );
+      await pool.execute(
+        "INSERT INTO settings (\`key\`, value, description) VALUES (?, ?, ?)",
+        ["platform_name", "GuestHouse", "Nom officiel de la plateforme"]
+      );
+      await pool.execute(
+        "INSERT INTO settings (\`key\`, value, description) VALUES (?, ?, ?)",
+        ["contact_email", "contact@guesthouse.bj", "Email de support"]
+      );
       
       // Admin
       await pool.execute(

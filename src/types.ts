@@ -19,6 +19,7 @@ export interface Hotel {
   id: string;
   nom: string;
   adresse: string;
+  ville?: string;
   latitude: number;
   longitude: number;
   description: string;
@@ -31,6 +32,10 @@ export interface Hotel {
   avg_rating?: number | null;
   total_reviews?: number;
   total_rooms?: number;
+  gerant_nom?: string;
+  gerant_prenom?: string;
+  gerant_phone?: string;
+  fedapay_account_id?: string;
 }
 
 export interface Room {
@@ -53,7 +58,7 @@ export interface Reservation {
   hotel_id: string;
   date_arrivee: string;
   date_depart: string;
-  statut: 'en_attente' | 'confirmee' | 'annulee';
+  statut: 'en_attente' | 'confirmee' | 'annulee' | 'en_cours' | 'terminee';
   demande_speciale?: string;
   hotel_nom?: string;
   chambre_type?: string;
@@ -72,12 +77,30 @@ export interface AmenityOption {
 
 export interface Review {
   id: string;
-  chambre_id: string;
+  reservation_id: string;
   user_id: string;
-  nom: string;
-  prenom: string;
+  hotel_id: string;
+  nom?: string;
+  prenom?: string;
   note: number;
   commentaire: string;
+  reponse_gerant?: string;
   visible?: number;
   created_at: any;
+}
+
+export interface Payment {
+  id: string;
+  reservation_id: string;
+  montant: number;
+  methode: 'cash' | 'mobile_money' | 'carte';
+  statut: 'en_attente' | 'paye' | 'echoue' | 'rembourse';
+  transaction_id?: string;
+  provider?: string;
+  created_at: string;
+  client_nom?: string;
+  client_prenom?: string;
+  hotel_nom?: string;
+  date_arrivee?: string;
+  date_depart?: string;
 }

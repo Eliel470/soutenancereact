@@ -7,7 +7,8 @@ import { reviewService } from '../services/reviewService';
 import { 
   Users, 
   ShieldAlert, 
-  MessageSquare,   BarChart3,
+  MessageSquare,
+  BarChart3,
   Star,
   Hotel,
   TrendingUp,
@@ -20,10 +21,16 @@ import {
   CalendarDays,
   FileText,
   Download,
-  ExternalLink
+  ExternalLink,
+  Wallet2,
+  Settings,
+  LayoutDashboard,
+  ShieldCheck,
+  FileCheck
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 import { formatPrice, getImageUrl } from '../lib/utils';
+import { api } from '../services/api';
 import { Link } from 'react-router-dom';
 import { format, parseISO } from 'date-fns';
 import { fr } from 'date-fns/locale';
@@ -49,6 +56,9 @@ import {
 const AdminDashboard: React.FC = () => {
   const [users, setUsers] = useState<UserProfile[]>([]);
   const [hotels, setHotels] = useState<HotelType[]>([]);
+  const [reservations, setReservations] = useState<any[]>([]);
+  const [payouts, setPayouts] = useState<any[]>([]);
+  const [siteSettings, setSiteSettings] = useState<any[]>([]);
   const [stats, setStats] = useState<any>(null);
 
   // User Role confirmation state
@@ -118,21 +128,54 @@ const AdminDashboard: React.FC = () => {
 
   const fetchData = async () => {
     setLoading(true);
+    console.log('[AdminDashboard] Fetching all data...');
     try {
-      const [allUsers, statsData, allHotels, mStats, distStats] = await Promise.all([
-        userService.getAllUsers(),
-        statsService.getAdminStats(),
-        hotelService.getHotels(),
-        statsService.getMonthlyAdminStats(),
-        statsService.getDistributionStats()
+      // Helper to fetch data safely without breaking the whole page if one fails
+      const safeFetch = async (promise: Promise<any>, fallback: any, name: string) => {
+        try {
+          return await promise;
+        } catch (err) {
+          console.error(`[AdminDashboard] Error fetching ${name}:`, err);
+          return fallback;
+        }
+      };
+
+      const [
+        allUsers, 
+        statsData, 
+        allHotels, 
+        mStats, 
+        distStats, 
+        allReservations, 
+        payoutData, 
+        settingsData
+      ] = await Promise.all([
+        safeFetch(userService.getAllUsers(), [], 'users'),
+        safeFetch(statsService.getAdminStats(), null, 'stats'),
+        safeFetch(hotelService.getHotelsAdmin(), [], 'hotels'),
+        safeFetch(statsService.getMonthlyAdminStats(), [], 'monthlyStats'),
+        safeFetch(statsService.getDistributionStats(), null, 'distribution'),
+        safeFetch(api.get('/admin/reservations'), [], 'reservations'),
+        safeFetch(api.get('/admin/payouts'), [], 'payouts'),
+        safeFetch(api.get('/admin/settings'), [], 'settings')
       ]);
+
+      console.log('[AdminDashboard] Data loaded:', { 
+        users: allUsers.length, 
+        hotels: allHotels.length, 
+        reservations: allReservations.length 
+      });
+
       setUsers(allUsers);
       setStats(statsData);
       setHotels(allHotels);
       setMonthlyStats(mStats);
       setDistributionData(distStats);
+      setReservations(allReservations);
+      setPayouts(payoutData);
+      setSiteSettings(settingsData);
     } catch (err) {
-      console.error(err);
+      console.error('[AdminDashboard] Global fetch error:', err);
     } finally {
       setLoading(false);
     }
@@ -295,12 +338,34 @@ const AdminDashboard: React.FC = () => {
     }
   };
 
+  const handleUpdateHotelStatus = async (hotelId: string, status: string) => {
+    try {
+      await api.put(`/admin/hotels/${hotelId}/status`, { status });
+      await fetchData();
+      toast.success(`Statut de l'hôtel mis à jour : ${status}`);
+    } catch (err) {
+      console.error(err);
+      toast.error("Erreur lors de la mise à jour du statut");
+    }
+  };
+
   const toggleVisibility = async (reviewId: string, currentVisible: boolean) => {
     try {
       await reviewService.updateVisibility(reviewId, !currentVisible);
       setHotelReviews(prev => prev.map(r => r.id === reviewId ? { ...r, visible: !currentVisible ? 1 : 0 } : r));
     } catch (err) {
       console.error(err);
+    }
+  };
+
+  const handleUpdateSetting = async (key: string, value: string) => {
+    try {
+      await api.put(`/admin/settings/${key}`, { value });
+      await fetchData();
+      toast.success("Paramètre mis à jour");
+    } catch (err) {
+      console.error(err);
+      toast.error("Erreur mise à jour");
     }
   };
 
@@ -326,40 +391,50 @@ const AdminDashboard: React.FC = () => {
   );
 
   return (
-    <div className="max-w-7xl mx-auto px-4 py-12 space-y-16">
-      <div className="space-y-4">
-        <div className="flex items-center gap-3">
+    <div className="max-w-7xl mx-auto px-4 py-12">
+      <main className="space-y-24">
+        {/* Header section (re-introduced or simplified since mobile header was removed) */}
+        <header className="flex items-center gap-4">
           <div className="p-3 bg-blue-50 text-blue-600 rounded-2xl border border-blue-100">
             <ShieldAlert className="h-6 w-6" />
           </div>
           <div className="space-y-1">
             <div className="text-[10px] font-black text-blue-600 uppercase tracking-[0.4em]">Administration</div>
-            <h1 className="text-4xl font-black text-gray-900 tracking-tighter leading-none uppercase">Tableau de Bord</h1>
+            <h1 className="text-4xl font-black text-gray-900 tracking-tighter leading-none uppercase">Panel de Pilotage</h1>
           </div>
-        </div>
-        <p className="text-gray-500 font-medium italic border-l-4 border-blue-100 pl-4">Supervision globale et analyses stratégiques de la plateforme GuestHouse.</p>
-      </div>
+        </header>
 
-      {/* Main Stats Cards */}
-      <div className="grid md:grid-cols-3 gap-8">
-        {dashboardStats.map((stat, i) => (
-          <motion.div 
-            initial={{ opacity: 0, y: 20 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ delay: i * 0.1 }}
-            key={i} 
-            className="bg-white p-8 rounded-[40px] border border-gray-100 shadow-sm flex items-center justify-between group hover:shadow-xl hover:border-blue-100 transition-all cursor-default"
-          >
-            <div className="space-y-1">
-              <div className="text-3xl font-black text-gray-900 transition-transform group-hover:scale-105">{stat.value}</div>
-              <div className="text-gray-400 font-black uppercase text-[10px] tracking-widest">{stat.label}</div>
-            </div>
-            <div className={`p-4 bg-${stat.color}-50 text-${stat.color}-600 rounded-3xl group-hover:rotate-12 transition-transform`}>
-              <stat.icon className="h-8 w-8" />
-            </div>
-          </motion.div>
-        ))}
-      </div>
+        {/* Vue d'ensemble (Stats) */}
+        <section id="stats" className="space-y-16">
+          <div className="grid md:grid-cols-3 gap-8">
+            {dashboardStats.length > 0 ? dashboardStats.map((stat, i) => (
+              <motion.div 
+                initial={{ opacity: 0, y: 20 }}
+                animate={{ opacity: 1, y: 0 }}
+                transition={{ delay: i * 0.1 }}
+                key={i} 
+                className="bg-white p-8 rounded-[40px] border border-gray-100 shadow-sm flex items-center justify-between group hover:shadow-xl hover:border-blue-100 transition-all cursor-default"
+              >
+                <div className="space-y-1">
+                  <div className="text-3xl font-black text-gray-900 transition-transform group-hover:scale-105">{stat.value}</div>
+                  <div className="text-gray-400 font-black uppercase text-[10px] tracking-widest">{stat.label}</div>
+                </div>
+                <div className={`p-4 rounded-3xl group-hover:rotate-12 transition-transform ${
+                  stat.color === 'blue' ? 'bg-blue-50 text-blue-600' :
+                  stat.color === 'indigo' ? 'bg-indigo-50 text-indigo-600' :
+                  'bg-emerald-50 text-emerald-600'
+                }`}>
+                  <stat.icon className="h-8 w-8" />
+                </div>
+              </motion.div>
+            )) : (
+              // Placeholder if stats are null or empty
+              [1, 2, 3].map((_, i) => (
+                <div key={i} className="bg-gray-50 h-32 rounded-[40px] animate-pulse border border-gray-100" />
+              ))
+            )}
+          </div>
+        </section>
 
       {/* Charts Section */}
       <section id="performance-analysis" className="space-y-8">
@@ -505,23 +580,24 @@ const AdminDashboard: React.FC = () => {
 
       <div className="grid lg:grid-cols-1 gap-16">
         {/* Partner Validation Selection */}
-        {users.some(u => u.role === 'gerant' && u.verification_status === 'pending') && (
-          <section id="partner-validation" className="space-y-8">
-            <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-6">
-              <div className="space-y-1">
-                <h2 className="text-xl font-black text-text-main tracking-tight flex items-center gap-3">
-                  <CheckCircle className="h-6 w-6 text-amber-500" /> Validation des Partenaires
-                </h2>
-                <p className="text-[10px] text-text-muted font-bold uppercase tracking-widest">Gérants inscrits en attente de vérification IFU</p>
-              </div>
+        <section id="partner-validation" className="space-y-8">
+          <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-6">
+            <div className="space-y-1">
+              <h2 className="text-xl font-black text-text-main tracking-tight flex items-center gap-3">
+                <CheckCircle className="h-6 w-6 text-amber-500" /> Validation des Partenaires
+              </h2>
+              <p className="text-[10px] text-text-muted font-bold uppercase tracking-widest">Gérants inscrits en attente de vérification IFU</p>
             </div>
+          </div>
 
-            <div className="grid md:grid-cols-2 xl:grid-cols-3 gap-6">
-              {users.filter(u => u.role === 'gerant' && u.verification_status === 'pending').map(u => (
+          <div className="grid md:grid-cols-2 xl:grid-cols-3 gap-6">
+            {users.filter(u => u.role === 'gerant' && u.verification_status === 'pending').length > 0 ? (
+              users.filter(u => u.role === 'gerant' && u.verification_status === 'pending').map(u => (
                 <div key={u.id} className="bg-white p-6 rounded-[32px] border border-amber-100 shadow-sm hover:shadow-md transition-all space-y-4">
+                  {/* ... same content ... */}
                   <div className="flex items-center gap-4">
                     <div className="h-12 w-12 bg-amber-50 text-amber-600 flex items-center justify-center rounded-2xl font-black text-xs">
-                      {u.prenom[0]}{u.nom[0]}
+                      {u.prenom?.[0]}{u.nom?.[0]}
                     </div>
                     <div>
                       <div className="font-bold text-gray-900">{u.prenom} {u.nom}</div>
@@ -573,21 +649,6 @@ const AdminDashboard: React.FC = () => {
                         )}
                       </div>
                     </div>
-
-                    {u.kyc_doc && (
-                      <div className="pt-2 flex justify-between items-center">
-                        <span className="text-[10px] font-black uppercase tracking-widest text-text-muted">Document legacy</span>
-                        <a 
-                          href={getImageUrl(u.kyc_doc)} 
-                          target="_blank" 
-                          rel="noopener noreferrer"
-                          className="flex items-center gap-1.5 text-primary hover:text-indigo-700 transition-colors"
-                        >
-                          <FileText className="h-3.5 w-3.5" />
-                          <span className="text-[9px] font-black uppercase underline">Voir</span>
-                        </a>
-                      </div>
-                    )}
                   </div>
 
                   <div className="flex gap-2">
@@ -612,10 +673,143 @@ const AdminDashboard: React.FC = () => {
                     </button>
                   </div>
                 </div>
-              ))}
+              ))
+            ) : (
+              <div className="col-span-full py-12 bg-white rounded-[32px] border border-dashed border-gray-200 flex flex-col items-center justify-center text-gray-400 space-y-2">
+                <CheckCircle className="h-8 w-8 opacity-20" />
+                <p className="text-[10px] font-black uppercase tracking-widest">Aucune demande en attente</p>
+              </div>
+            )}
+          </div>
+        </section>
+
+        {/* Reservations Management */}
+        <section id="reservations-management" className="space-y-8">
+          <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-6">
+            <div className="space-y-1">
+              <h2 className="text-xl font-black text-text-main tracking-tight flex items-center gap-3">
+                <CalendarDays className="h-6 w-6 text-emerald-600" /> Gestion des Réservations
+              </h2>
+              <p className="text-[10px] text-text-muted font-bold uppercase tracking-widest">Suivi en temps réel de toutes les réservations du système</p>
             </div>
-          </section>
-        )}
+            <div className="text-[10px] font-black text-gray-400 bg-gray-50 border border-gray-100 px-4 py-2 rounded-full uppercase tracking-widest">{reservations.length} réservations totales</div>
+          </div>
+
+          <div className="bg-white rounded-[40px] border border-border-base overflow-hidden shadow-sm">
+            <div className="overflow-x-auto">
+              <table className="w-full text-left">
+                <thead>
+                  <tr className="bg-gray-50/50 border-b border-border-base">
+                    <th className="px-8 py-5 text-[10px] font-black text-text-muted uppercase tracking-[0.2em]">Client</th>
+                    <th className="px-8 py-5 text-[10px] font-black text-text-muted uppercase tracking-[0.2em]">Établissement</th>
+                    <th className="px-8 py-5 text-[10px] font-black text-text-muted uppercase tracking-[0.2em]">Séjour</th>
+                    <th className="px-8 py-5 text-[10px] font-black text-text-muted uppercase tracking-[0.2em] text-center">Statut</th>
+                    <th className="px-8 py-5 text-[10px] font-black text-text-muted uppercase tracking-[0.2em] text-right">Montant</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-border-base">
+                  {reservations.slice(0, 10).map((res: any) => (
+                    <tr key={res.id} className="hover:bg-emerald-50/10 transition-colors group">
+                      <td className="px-8 py-5">
+                        <div className="flex flex-col">
+                          <span className="font-bold text-gray-900">{res.client_prenom} {res.client_nom}</span>
+                          <span className="text-[10px] text-text-muted">{res.client_email}</span>
+                        </div>
+                      </td>
+                      <td className="px-8 py-5">
+                        <div className="flex flex-col">
+                          <span className="font-bold text-gray-900">{res.hotel_nom}</span>
+                          <span className="text-[10px] text-primary uppercase font-black tracking-tighter">{res.chambre_type}</span>
+                        </div>
+                      </td>
+                      <td className="px-8 py-5">
+                        <div className="flex items-center gap-2 text-[11px] font-bold text-gray-900">
+                          {res.date_arrivee && res.date_depart ? (
+                            <>
+                              <span>{format(new Date(res.date_arrivee), 'dd MMM', { locale: fr })}</span>
+                              <div className="h-px w-3 bg-gray-300" />
+                              <span>{format(new Date(res.date_depart), 'dd MMM', { locale: fr })}</span>
+                            </>
+                          ) : 'N/A'}
+                        </div>
+                      </td>
+                      <td className="px-8 py-5 text-center">
+                        <span className={`px-3 py-1 rounded-full text-[9px] font-black uppercase tracking-widest border ${
+                          res.statut === 'confirmee' ? 'bg-emerald-50 text-emerald-600 border-emerald-100' :
+                          res.statut === 'en_attente' ? 'bg-amber-50 text-amber-600 border-amber-100' :
+                          'bg-red-50 text-red-600 border-red-100'
+                        }`}>
+                          {res.statut === 'confirmee' ? 'Confirmé' : res.statut === 'en_attente' ? 'En Attente' : 'Annulé'}
+                        </span>
+                      </td>
+                      <td className="px-8 py-5 text-right">
+                        <span className="font-black text-gray-900">{formatPrice(res.prix_total || 0)}</span>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+            {reservations.length > 10 && (
+              <div className="p-4 bg-gray-50/50 border-t border-border-base text-center">
+                <button className="text-[10px] font-black text-primary uppercase tracking-widest hover:underline">Voir les {reservations.length - 10} autres réservations</button>
+              </div>
+            )}
+          </div>
+        </section>
+
+        {/* Finance & Commissions Management */}
+        <section id="finance-management" className="space-y-8">
+          <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-6">
+            <div className="space-y-1">
+              <h2 className="text-xl font-black text-text-main tracking-tight flex items-center gap-3">
+                <Wallet2 className="h-6 w-6 text-indigo-600" /> Finances & Commissions
+              </h2>
+              <p className="text-[10px] text-text-muted font-bold uppercase tracking-widest">Suivi des revenus, commissions et sommes dues aux partenaires</p>
+            </div>
+            <div className="text-[10px] font-black text-indigo-400 bg-indigo-50 border border-indigo-100 px-4 py-2 rounded-full uppercase tracking-widest">Taux commission: 15%</div>
+          </div>
+
+          <div className="bg-white rounded-[40px] border border-border-base overflow-hidden shadow-sm">
+            <div className="overflow-x-auto">
+              <table className="w-full text-left">
+                <thead>
+                  <tr className="bg-gray-50/50 border-b border-border-base">
+                    <th className="px-8 py-5 text-[10px] font-black text-text-muted uppercase tracking-[0.2em]">Hôtel / Gérant</th>
+                    <th className="px-8 py-5 text-[10px] font-black text-text-muted uppercase tracking-[0.2em]">Réservations</th>
+                    <th className="px-8 py-5 text-[10px] font-black text-text-muted uppercase tracking-[0.2em] text-right">Volume Total</th>
+                    <th className="px-8 py-5 text-[10px] font-black text-text-muted uppercase tracking-[0.2em] text-right text-indigo-600">Commission Platforme</th>
+                    <th className="px-8 py-5 text-[10px] font-black text-text-muted uppercase tracking-[0.2em] text-right text-emerald-600">Dû au partenaire</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-border-base">
+                  {payouts.map((pay: any) => (
+                    <tr key={pay.hotel_id} className="hover:bg-indigo-50/10 transition-colors group">
+                      <td className="px-8 py-5">
+                        <div className="flex flex-col">
+                          <span className="font-bold text-gray-900">{pay.hotel_nom}</span>
+                          <span className="text-[10px] text-text-muted">{pay.gerant_prenom} {pay.gerant_nom}</span>
+                        </div>
+                      </td>
+                      <td className="px-8 py-5">
+                         <span className="font-bold text-gray-900">{pay.total_bookings}</span>
+                      </td>
+                      <td className="px-8 py-5 text-right font-black text-gray-900">
+                          {formatPrice(pay.total_revenue || 0)}
+                      </td>
+                      <td className="px-8 py-5 text-right font-black text-indigo-600">
+                          {formatPrice(pay.commission_due || 0)}
+                      </td>
+                      <td className="px-8 py-5 text-right font-black text-emerald-600">
+                          {formatPrice(pay.payable_to_manager || 0)}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </section>
 
         {/* User Management */}
         <section id="user-roles" className="space-y-8">
@@ -635,6 +829,7 @@ const AdminDashboard: React.FC = () => {
                 <thead>
                   <tr className="bg-gray-50/50 border-b border-border-base">
                     <th className="px-8 py-5 text-[10px] font-black text-text-muted uppercase tracking-[0.2em]">Utilisateur</th>
+                    <th className="px-8 py-5 text-[10px] font-black text-text-muted uppercase tracking-[0.2em] text-center">Vérification</th>
                     <th className="px-8 py-5 text-[10px] font-black text-text-muted uppercase tracking-[0.2em] text-center">Rôle Actuel</th>
                     <th className="px-8 py-5 text-[10px] font-black text-text-muted uppercase tracking-[0.2em] text-right">Action</th>
                   </tr>
@@ -650,8 +845,18 @@ const AdminDashboard: React.FC = () => {
                           <div>
                             <div className="font-bold text-gray-900 group-hover:text-blue-600 transition-colors">{u.prenom} {u.nom}</div>
                             <div className="text-[10px] text-text-muted font-medium lowercase tracking-tighter">{u.email}</div>
+                            {u.ifu && <div className="text-[9px] text-primary font-black uppercase mt-1">IFU: {u.ifu}</div>}
                           </div>
                         </div>
+                      </td>
+                      <td className="px-8 py-5 text-center">
+                        <span className={`px-3 py-1 rounded-full text-[9px] font-black uppercase tracking-widest border ${
+                          u.verification_status === 'verified' ? 'bg-emerald-50 text-emerald-600 border-emerald-100' :
+                          u.verification_status === 'pending' ? 'bg-amber-50 text-amber-600 border-amber-100' :
+                          'bg-red-50 text-red-600 border-red-100'
+                        }`}>
+                          {u.verification_status === 'pending' ? 'En Attente' : u.verification_status === 'verified' ? 'Vérifié' : 'Rejeté'}
+                        </span>
                       </td>
                       <td className="px-8 py-5 text-center">
                         <span className={`px-4 py-1.5 rounded-full text-[9px] font-black uppercase tracking-[0.1em] border ${
@@ -662,10 +867,19 @@ const AdminDashboard: React.FC = () => {
                           {u.role}
                         </span>
                       </td>
-                      <td className="px-8 py-5 text-right">
+                      <td className="px-8 py-5 text-right space-x-2">
+                        {u.role === 'gerant' && u.verification_status !== 'verified' && (
+                          <button 
+                            onClick={() => handleVerifyUser(u.id, 'verified')}
+                            className="bg-emerald-500 text-white p-2 rounded-xl text-[10px] font-black uppercase hover:bg-emerald-600 transition-all shadow-sm"
+                            title="Confirmer l'identité"
+                          >
+                            <ShieldCheck className="h-4 w-4" />
+                          </button>
+                        )}
                         <button 
                           onClick={() => handleUpdateRole(u)}
-                          className="bg-white border border-border-base text-text-main px-5 py-2 rounded-xl text-[10px] font-black uppercase tracking-widest hover:bg-gray-900 hover:text-white hover:border-gray-900 transition-all shadow-sm active:scale-95"
+                          className="bg-white border border-border-base text-text-main px-4 py-2 rounded-xl text-[10px] font-black uppercase tracking-widest hover:bg-gray-900 hover:text-white hover:border-gray-900 transition-all shadow-sm active:scale-95"
                         >
                           Changer le Rôle
                         </button>
@@ -696,7 +910,8 @@ const AdminDashboard: React.FC = () => {
                 <thead>
                   <tr className="bg-gray-50/50 border-b border-border-base">
                     <th className="px-8 py-5 text-[10px] font-black text-text-muted uppercase tracking-[0.2em]">Hôtel</th>
-                    <th className="px-8 py-5 text-[10px] font-black text-text-muted uppercase tracking-[0.2em] text-center">Avis</th>
+                    <th className="px-8 py-5 text-[10px] font-black text-text-muted uppercase tracking-[0.2em]">Propriétaire</th>
+                    <th className="px-8 py-5 text-[10px] font-black text-text-muted uppercase tracking-[0.2em] text-center">Statut</th>
                     <th className="px-8 py-5 text-[10px] font-black text-text-muted uppercase tracking-[0.2em] text-center">Note Moy.</th>
                     <th className="px-8 py-5 text-[10px] font-black text-text-muted uppercase tracking-[0.2em] text-right">Action</th>
                   </tr>
@@ -719,10 +934,21 @@ const AdminDashboard: React.FC = () => {
                           </div>
                         </div>
                       </td>
+                      <td className="px-8 py-5">
+                        <div className="flex flex-col">
+                          <span className="text-sm font-bold text-gray-900">{h.gerant_prenom} {h.gerant_nom}</span>
+                          <span className="text-[10px] text-primary font-black mt-1">{h.gerant_phone}</span>
+                        </div>
+                      </td>
                       <td className="px-8 py-5 text-center">
                         <div className="flex flex-col items-center">
-                           <span className="font-black text-text-main text-sm">{h.total_reviews || 0}</span>
-                           <span className="text-[8px] text-text-muted font-black uppercase tracking-widest leading-none mt-1">commentaires</span>
+                          <span className={`px-3 py-1 rounded-full text-[9px] font-black uppercase tracking-widest border ${
+                            h.statut === 'approuve' ? 'bg-emerald-50 text-emerald-600 border-emerald-100' :
+                            h.statut === 'en_attente' ? 'bg-amber-50 text-amber-600 border-amber-100' :
+                            'bg-red-50 text-red-600 border-red-100'
+                          }`}>
+                            {h.statut === 'en_attente' ? 'En Attente' : h.statut === 'approuve' ? 'Approuvé' : 'Suspendu'}
+                          </span>
                         </div>
                       </td>
                       <td className="px-8 py-5 text-center">
@@ -731,12 +957,41 @@ const AdminDashboard: React.FC = () => {
                            {h.avg_rating ? h.avg_rating.toFixed(1) : 'N/A'}
                         </div>
                       </td>
-                      <td className="px-8 py-5 text-right">
+                      <td className="px-8 py-5 text-right flex items-center justify-end gap-2">
+                        {h.statut === 'en_attente' && (
+                          <button 
+                            onClick={() => handleUpdateHotelStatus(h.id, 'approuve')}
+                            className="bg-emerald-500 text-white p-2.5 rounded-xl text-[10px] font-black uppercase tracking-widest hover:bg-emerald-600 transition-all shadow-sm active:scale-95"
+                            title="Approuver l'hôtel"
+                          >
+                            <CheckCircle className="h-4 w-4" />
+                          </button>
+                        )}
+                        {h.statut === 'approuve' ? (
+                           <button 
+                            onClick={() => handleUpdateHotelStatus(h.id, 'suspendu')}
+                            className="bg-red-50 text-red-600 p-2.5 rounded-xl text-[10px] font-black uppercase tracking-widest hover:bg-red-600 hover:text-white transition-all shadow-sm active:scale-95"
+                            title="Suspendre l'hôtel"
+                           >
+                              <EyeOff className="h-4 w-4" />
+                           </button>
+                        ) : (
+                          h.statut === 'suspendu' && (
+                            <button 
+                              onClick={() => handleUpdateHotelStatus(h.id, 'approuve')}
+                              className="bg-emerald-50 text-emerald-600 p-2.5 rounded-xl text-[10px] font-black uppercase tracking-widest hover:bg-emerald-600 hover:text-white transition-all shadow-sm active:scale-95"
+                              title="Réactiver l'hôtel"
+                            >
+                              <Eye className="h-4 w-4" />
+                            </button>
+                          )
+                        )}
                         <button 
                           onClick={() => openModeration(h)}
-                          className="inline-flex items-center gap-2.5 bg-indigo-50 text-indigo-600 px-5 py-2.5 rounded-xl text-[10px] font-black uppercase tracking-widest hover:bg-indigo-600 hover:text-white transition-all shadow-sm active:scale-95"
+                          className="inline-flex items-center gap-2.5 bg-indigo-50 text-indigo-600 p-2.5 rounded-xl text-[10px] font-black uppercase tracking-widest hover:bg-indigo-600 hover:text-white transition-all shadow-sm active:scale-95"
+                          title="Modérer les Avis"
                         >
-                          <ShieldAlert className="h-4 w-4" /> Modérer les Avis
+                          <MessageCircle className="h-4 w-4" />
                         </button>
                       </td>
                     </tr>
@@ -746,7 +1001,47 @@ const AdminDashboard: React.FC = () => {
             </div>
           </div>
         </section>
+
+        {/* Site Settings Management */}
+        <section id="site-settings" className="space-y-8">
+          <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-6">
+            <div className="space-y-1">
+              <h2 className="text-xl font-black text-text-main tracking-tight flex items-center gap-3">
+                <Settings className="h-6 w-6 text-gray-700" /> Configuration de la Plateforme
+              </h2>
+              <p className="text-[10px] text-text-muted font-bold uppercase tracking-widest">Paramètres globaux du site et variables système</p>
+            </div>
+          </div>
+
+          <div className="grid md:grid-cols-2 gap-8">
+            {siteSettings.map((s: any) => (
+              <div key={s.key} className="bg-white p-8 rounded-[40px] border border-border-base shadow-sm hover:shadow-md transition-all space-y-6">
+                <div className="flex justify-between items-start">
+                  <div className="space-y-1">
+                    <div className="text-[10px] font-black text-gray-400 uppercase tracking-widest">{s.key}</div>
+                    <h3 className="text-sm font-black text-text-main uppercase tracking-tight">{s.description || 'Paramètre système'}</h3>
+                  </div>
+                </div>
+                
+                <div className="flex gap-4">
+                  <input 
+                    type="text" 
+                    defaultValue={s.value}
+                    onBlur={(e) => handleUpdateSetting(s.key, e.target.value)}
+                    className="flex-1 bg-gray-50 border border-border-base px-6 py-3 rounded-2xl text-sm font-bold text-text-main focus:ring-2 focus:ring-primary focus:border-transparent outline-none transition-all"
+                  />
+                </div>
+                
+                <div className="flex items-center gap-2 text-[9px] font-black text-text-muted uppercase tracking-widest">
+                  <div className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
+                  Dernière mise à jour : {s.updated_at ? format(new Date(s.updated_at), 'dd/MM/yyyy HH:mm') : 'Initiale'}
+                </div>
+              </div>
+            ))}
+          </div>
+        </section>
       </div>
+    </main>
 
       {/* Moderation Modal */}
       <AnimatePresence>

@@ -162,7 +162,7 @@ export const Footer: React.FC = () => {
           </div>
           <div className="flex items-center gap-6 text-[10px] font-black text-text-muted uppercase tracking-widest">
              <span>Soutenance Licence SIL</span>
-             <span>EPAC - UAC</span>
+             <span>GASA-UATM</span>
           </div>
         </div>
       </div>

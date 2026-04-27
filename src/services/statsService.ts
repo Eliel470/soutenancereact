@@ -35,6 +35,14 @@ export const statsService = {
     return api.get(`/manager/${managerId}/stats`);
   },
 
+  async getAdvancedAnalytics(managerId: string): Promise<{
+    occupancy: { nom: string; total_rooms: number; occupied_rooms: number }[];
+    revenueHistory: { month: string; revenue: number; booking_count: number }[];
+    topTypes: { type: string; count: number }[];
+  }> {
+    return api.get(`/manager/${managerId}/analytics`);
+  },
+
   async getUserStats(userId: string): Promise<{
     total_reservations: number;
     finished_stays: number;

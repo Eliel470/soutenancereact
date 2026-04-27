@@ -112,6 +112,14 @@ const MyReservations: React.FC = () => {
           border: 'border-red-100',
           label: 'Annulée'
         };
+      case 'refusee':
+        return { 
+          icon: AlertCircle, 
+          color: 'text-red-600', 
+          bg: 'bg-red-50', 
+          border: 'border-red-100',
+          label: 'Refusée (Manager)'
+        };
       case 'en_attente':
         return { 
           icon: Clock, 
@@ -221,11 +229,12 @@ const MyReservations: React.FC = () => {
       }
 
       await reviewService.addReview({
-        chambre_id: selectedReservation.chambre_id,
+        reservation_id: selectedReservation.id,
+        hotel_id: selectedReservation.hotel_id,
         user_id: user.id,
         note: rating,
         commentaire: comment
-      });
+      } as any);
 
       alert("Merci ! Votre avis a été enregistré.");
       setIsReviewModalOpen(false);
@@ -355,6 +364,15 @@ const MyReservations: React.FC = () => {
                     <p className="text-primary font-black text-xs uppercase tracking-widest flex items-center gap-1.5">
                       <Star className="h-3 w-3 fill-primary" /> {res.chambre_type}
                     </p>
+                    {res.statut === 'refusee' && res.rejection_reason && (
+                      <div className="mt-4 p-4 bg-red-50 border border-red-100 rounded-2xl flex gap-3 items-start animate-in fade-in slide-in-from-top-2 duration-500">
+                        <AlertCircle className="h-4 w-4 text-red-500 shrink-0 mt-0.5" />
+                        <div className="space-y-1">
+                          <p className="text-[10px] font-black text-red-600 uppercase tracking-widest">Motif du refus :</p>
+                          <p className="text-[11px] font-bold text-red-800 italic leading-relaxed">{res.rejection_reason}</p>
+                        </div>
+                      </div>
+                    )}
                   </div>
                   
                   <div className="text-right">

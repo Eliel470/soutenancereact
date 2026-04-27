@@ -98,7 +98,9 @@ const EditHotel: React.FC = () => {
     nom: '',
     description: '',
     adresse: '',
-    stars: 3
+    ville: '',
+    stars: 3,
+    fedapay_account_id: ''
   });
   const [imageFiles, setImageFiles] = useState<File[]>([]);
   const [previews, setPreviews] = useState<{url: string, file?: File}[]>([]);
@@ -114,7 +116,9 @@ const EditHotel: React.FC = () => {
             nom: hotel.nom,
             description: hotel.description,
             adresse: hotel.adresse,
-            stars: hotel.stars || 3
+            ville: hotel.ville || '',
+            stars: hotel.stars || 3,
+            fedapay_account_id: hotel.fedapay_account_id || ''
           });
           
           const initialPreviews: {url: string}[] = [];
@@ -166,7 +170,9 @@ const EditHotel: React.FC = () => {
       data.append('nom', formData.nom);
       data.append('description', formData.description);
       data.append('adresse', formData.adresse);
+      data.append('ville', formData.ville || '');
       data.append('stars', String(formData.stars));
+      data.append('fedapay_account_id', formData.fedapay_account_id);
       data.append('latitude', String(position?.lat || 6.365));
       data.append('longitude', String(position?.lng || 2.418));
       
@@ -271,6 +277,21 @@ const EditHotel: React.FC = () => {
                       className="w-full px-5 py-4 bg-bg-base border border-border-base rounded-2xl focus:ring-2 focus:ring-primary/20 text-sm font-bold"
                     />
                   </div>
+                </div>
+
+                <div className="space-y-1.5">
+                  <label className="text-[10px] font-black text-text-muted uppercase tracking-widest px-1 flex items-center gap-2">
+                    ID de Compte FedaPay 
+                    <span className="text-[8px] bg-emerald-50 text-emerald-600 px-1.5 py-0.5 rounded uppercase tracking-tighter">Marketplace</span>
+                  </label>
+                  <input
+                    type="text"
+                    placeholder="Ex: 5642"
+                    value={formData.fedapay_account_id}
+                    onChange={(e) => setFormData({...formData, fedapay_account_id: e.target.value})}
+                    className="w-full px-5 py-4 bg-bg-base border border-border-base rounded-2xl focus:ring-2 focus:ring-primary/20 text-sm font-bold"
+                  />
+                  <p className="text-[9px] text-text-muted font-medium px-1">Cet identifiant permet à FedaPay de vous verser les fonds directement sur votre compte lors du paiement client.</p>
                 </div>
               </div>
             </section>

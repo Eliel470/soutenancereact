@@ -25,6 +25,13 @@ router.post('/', async (req, res) => {
       'INSERT INTO reservations (user_id, chambre_id, date_arrivee, date_depart, statut, demande_speciale, created_at) VALUES (?, ?, ?, ?, "en_attente", ?, NOW())',
       [user_id, chambre_id, date_arrivee, date_depart, demande_speciale || null]
     );
+
+    // Notification for the user
+    await pool.execute(
+      'INSERT INTO notifications (user_id, title, message, type, created_at) VALUES (?, ?, ?, ?, NOW())',
+      [user_id, 'Demande envoyée', 'Votre demande de réservation a été envoyée avec succès et est en attente de confirmation.', 'info']
+    );
+
     res.status(201).json({ id: String((result as any).insertId) });
   } catch (err: any) {
     res.status(500).json({ message: 'Erreur', error: err.message });
@@ -103,8 +110,19 @@ router.get('/:id', async (req, res) => {
 
 router.put('/:id/status', async (req, res) => {
   try {
-    const { status } = req.body;
-    await pool.execute('UPDATE reservations SET statut = ? WHERE id = ?', [status, req.params.id]);
+    const { status, rejection_reason } = req.body;
+    await pool.execute('UPDATE reservations SET statut = ?, rejection_reason = ?, updated_at = NOW() WHERE id = ?', [status, rejection_reason || null, req.params.id]);
+
+    // AUTOMATION: Update Room Status based on Reservation Status
+    const [resData]: any = await pool.execute('SELECT chambre_id FROM reservations WHERE id = ?', [req.params.id]);
+    if (resData.length > 0) {
+      const chambreId = resData[0].chambre_id;
+      if (status === 'terminee' || status === 'annulee' || status === 'refusee') {
+        await pool.execute('UPDATE chambres SET statut = "libre" WHERE id = ?', [chambreId]);
+      } else if (status === 'confirmee') {
+        await pool.execute('UPDATE chambres SET statut = "occupée" WHERE id = ?', [chambreId]);
+      }
+    }
 
     // Send notification email
     try {
@@ -120,11 +138,32 @@ router.put('/:id/status', async (req, res) => {
       if (rows.length > 0) {
         const r = rows[0];
         const { emailService } = await import('../services/emailService.js');
+        
+        let customMessage = "";
+        if (status === 'refusee' && rejection_reason) {
+          customMessage = `Motif du rejet : ${rejection_reason}`;
+        }
+
         await emailService.sendStatusUpdateEmail(
           r.client_email,
           `${r.client_prenom} ${r.client_nom}`,
           r.hotel_nom,
-          status
+          status,
+          customMessage
+        );
+
+        // --- NEW: In-app Notification ---
+        const notificationTitle = status === 'confirmee' ? 'Réservation Confirmée !' : 
+                                 status === 'refusee' ? 'Réservation Refusée' :
+                                 status === 'annulee' ? 'Réservation Annulée' : 'Mise à jour de réservation';
+        
+        const notificationMsg = status === 'confirmee' 
+          ? `Bonne nouvelle ! Votre séjour à l'hôtel ${r.hotel_nom} a été confirmé.` 
+          : `Le statut de votre réservation à l'hôtel ${r.hotel_nom} est désormais : ${status}.`;
+
+        await pool.execute(
+          'INSERT INTO notifications (user_id, title, message, type, created_at) VALUES (?, ?, ?, ?, NOW())',
+          [r.user_id, notificationTitle, notificationMsg, status === 'confirmee' ? 'success' : 'info']
         );
       }
     } catch (emailErr) {

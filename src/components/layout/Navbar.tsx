@@ -1,19 +1,38 @@
 import React from 'react';
 import { Link, useNavigate, useLocation } from 'react-router-dom';
 import { useAuth } from '../../contexts/AuthContext';
-import { Hotel, User, LogOut, LayoutDashboard, Search, CalendarCheck2, Plus } from 'lucide-react';
+import { Hotel, User, LogOut, LayoutDashboard, Search, CalendarCheck2, Heart } from 'lucide-react';
+import { NotificationCenter } from '../NotificationCenter';
 
 export const Navbar: React.FC = () => {
   const { user, profile, isAdmin, isGerant, logout } = useAuth();
   const navigate = useNavigate();
   const location = useLocation();
 
+  const [deferredPrompt, setDeferredPrompt] = React.useState<any>(null);
+
+  React.useEffect(() => {
+    window.addEventListener('beforeinstallprompt', (e) => {
+      e.preventDefault();
+      setDeferredPrompt(e);
+    });
+  }, []);
+
+  const handleInstallClick = async () => {
+    if (!deferredPrompt) return;
+    deferredPrompt.prompt();
+    const { outcome } = await deferredPrompt.userChoice;
+    if (outcome === 'accepted') {
+      setDeferredPrompt(null);
+    }
+  };
+
   const handleLogout = async () => {
     try {
       await logout();
       navigate('/');
     } catch (error) {
-      console.error('Logout failed:', error);
+      console.error('Erreur lors de la déconnexion:', error);
     }
   };
 
@@ -38,33 +57,40 @@ export const Navbar: React.FC = () => {
               {user && (
                 <>
                   {user.role === 'client' && (
-                    <Link to="/my-reservations" className="text-text-muted hover:text-primary flex items-center gap-1 transition-colors">
-                      <CalendarCheck2 className="h-4 w-4" /> Mes Voyages
-                    </Link>
+                    <>
+                      <Link to="/my-reservations" className="text-text-muted hover:text-primary flex items-center gap-1 transition-colors">
+                        <CalendarCheck2 className="h-4 w-4" /> Mes Voyages
+                      </Link>
+                      <Link to="/favorites" className="text-text-muted hover:text-primary flex items-center gap-1 transition-colors">
+                        <Heart className="h-4 w-4" /> Mes Favoris
+                      </Link>
+                    </>
                   )}
                   <Link to="/profile" className="text-text-muted hover:text-primary flex items-center gap-1 transition-colors">
                     <User className="h-4 w-4" /> Mon Profil
                   </Link>
                 </>
               )}
-              {isGerant && (
-                <div className="flex items-center gap-4">
-                  <Link to="/gerant/dashboard" className="text-text-muted hover:text-primary flex items-center gap-1 transition-colors text-[11px] font-black uppercase tracking-widest">
-                    <LayoutDashboard className="h-4 w-4" /> Dashboard Gérant
-                  </Link>
-                </div>
-              )}
-              {isAdmin && (
-                <div className="flex items-center gap-4">
-                  <Link to="/admin/dashboard" className="text-text-muted hover:text-primary flex items-center gap-1 transition-colors text-[11px] font-black uppercase tracking-widest">
-                    <LayoutDashboard className="h-4 w-4" /> Pilotage Admin
-                  </Link>
-                </div>
+              {(isAdmin || isGerant) && (
+                <Link 
+                  to={isAdmin ? "/admin/dashboard" : "/gerant/dashboard"} 
+                  className="text-text-muted hover:text-primary flex items-center gap-1 transition-colors text-[11px] font-black uppercase tracking-widest"
+                >
+                  <LayoutDashboard className="h-4 w-4" /> Tableau de Bord
+                </Link>
               )}
             </div>
           </div>
 
           <div className="flex items-center gap-3">
+            {deferredPrompt && (
+              <button
+                onClick={handleInstallClick}
+                className="hidden md:flex items-center gap-2 px-3 py-1.5 bg-blue-50 text-blue-600 rounded-full text-[10px] font-black uppercase tracking-widest hover:bg-blue-100 transition-colors"
+              >
+                Installer l'App
+              </button>
+            )}
             {!user && (
               <Link
                 to="/register?role=gerant"
@@ -75,6 +101,7 @@ export const Navbar: React.FC = () => {
             )}
             {user ? (
               <div className="flex items-center gap-4">
+                <NotificationCenter />
                 <div className="user-pill hidden sm:flex items-center gap-3 bg-white px-3 py-1.5 rounded-full border border-border-base transition-shadow hover:shadow-sm notranslate" translate="no">
                   <div className="user-avatar w-8 h-8 bg-primary rounded-full flex items-center justify-center text-white font-black text-xs uppercase shadow-sm">
                     {(user.prenom || profile?.prenom || 'U').substring(0, 1)}

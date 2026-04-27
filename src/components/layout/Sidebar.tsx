@@ -16,7 +16,9 @@ import {
   X,
   TrendingUp,
   ShieldAlert,
-  CheckCircle
+  CheckCircle,
+  FileCheck,
+  Wallet2
 } from 'lucide-react';
 import { motion } from 'motion/react';
 
@@ -53,22 +55,46 @@ export const Sidebar: React.FC<SidebarProps> = ({ onClose }) => {
       roles: ['admin', 'gerant']
     },
     {
+      title: 'Réservations',
+      icon: CalendarCheck2,
+      path: isAdmin ? '/admin/dashboard#reservations-management' : '/gerant/dashboard#reservations-management',
+      roles: ['admin', 'gerant']
+    },
+    {
+      title: 'Finances',
+      icon: Wallet2,
+      path: isAdmin ? '/admin/dashboard#finance-management' : '/gerant/dashboard#finances',
+      roles: ['admin', 'gerant']
+    },
+    {
+      title: 'Établissements',
+      icon: isAdmin ? Building2 : Hotel,
+      path: isAdmin ? '/admin/dashboard#hotel-management' : '/gerant/dashboard#my-establishments',
+      roles: ['admin', 'gerant']
+    },
+    {
       title: 'Validation Gérants',
       icon: CheckCircle,
       path: '/admin/dashboard#partner-validation',
       roles: ['admin']
     },
     {
-      title: isAdmin ? 'Gestion Rôles' : 'Mes Réservations',
-      icon: isAdmin ? ShieldAlert : CalendarCheck2,
-      path: isAdmin ? '/admin/dashboard#user-roles' : '/gerant/dashboard#reservations-management',
-      roles: ['admin', 'gerant']
+      title: 'Gestion Rôles',
+      icon: ShieldAlert,
+      path: '/admin/dashboard#user-roles',
+      roles: ['admin']
     },
     {
-      title: isAdmin ? 'Établissements' : 'Mes Hôtels',
-      icon: isAdmin ? Building2 : Hotel,
-      path: isAdmin ? '/admin/dashboard#hotel-management' : '/gerant/dashboard#my-establishments',
-      roles: ['admin', 'gerant']
+      title: 'Finances',
+      icon: Wallet2,
+      path: '/admin/dashboard#finance-management',
+      roles: ['admin']
+    },
+    {
+      title: 'Configuration',
+      icon: Settings,
+      path: '/admin/dashboard#site-settings',
+      roles: ['admin']
     },
     {
       title: 'Ajout Hôtel',

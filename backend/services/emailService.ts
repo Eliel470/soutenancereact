@@ -142,16 +142,17 @@ export const emailService = {
     });
   },
 
-  async sendStatusUpdateEmail(email: string, name: string, hotelName: string, status: string) {
+  async sendStatusUpdateEmail(email: string, name: string, hotelName: string, status: string, customMessage?: string) {
     const statusLabels: { [key: string]: string } = {
       'confirmee': 'Confirmée',
       'annulee': 'Annulée',
+      'refusee': 'Refusée',
       'terminee': 'Terminée',
       'en_attente': 'En attente'
     };
 
     const label = statusLabels[status] || status;
-    const color = status === 'annulee' ? '#dc2626' : (status === 'confirmee' ? '#059669' : '#4f46e5');
+    const color = status === 'annulee' || status === 'refusee' ? '#dc2626' : (status === 'confirmee' ? '#059669' : '#4f46e5');
 
     const html = `
       <div style="font-family: sans-serif; max-width: 600px; margin: 0 auto; color: #333;">
@@ -163,6 +164,8 @@ export const emailService = {
           <p style="margin: 0; font-size: 14px; text-transform: uppercase; letter-spacing: 1px;">Nouveau Statut</p>
           <p style="margin: 10px 0 0 0; font-size: 24px; font-weight: 900; color: ${color};">${label}</p>
         </div>
+
+        ${customMessage ? `<div style="background-color: #fee2e2; border-left: 4px solid #ef4444; padding: 15px; margin: 20px 0; color: #b91c1c; font-size: 14px;">${customMessage}</div>` : ''}
 
         <p>Vous pouvez consulter les détails de votre réservation dans votre espace client.</p>
         <p>Merci d'utiliser <strong>HôteEase</strong>.</p>

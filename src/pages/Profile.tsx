@@ -21,9 +21,11 @@ import { motion, AnimatePresence } from 'motion/react';
 import { format } from 'date-fns';
 import { fr } from 'date-fns/locale';
 import { getImageUrl } from '../lib/utils';
+import { Award, TrendingUp, Calendar, Zap } from 'lucide-react';
 
 const Profile: React.FC = () => {
-  const { user, refreshUser } = useAuth(); // We'll use refreshUser to refresh the local user state after update
+  const { user, refreshUser } = useAuth();
+  const [stats, setStats] = useState<any>(null);
   const [loading, setLoading] = useState(false);
   const [success, setSuccess] = useState('');
   const [error, setError] = useState('');
@@ -64,8 +66,20 @@ const Profile: React.FC = () => {
         phone: user.phone || '',
         ifu: user.ifu || ''
       });
+
+      // Fetch Stats
+      userService.getUserStats(user.id).then(setStats).catch(console.error);
     }
   }, [user]);
+
+  const getLoyaltyLevel = (stays: number) => {
+    if (stays >= 11) return { name: 'Ambassadeur HôteEase', color: 'text-amber-500', bg: 'bg-amber-50', icon: Zap, label: 'Or' };
+    if (stays >= 6) return { name: 'Explorateur Élite', color: 'text-slate-500', bg: 'bg-slate-50', icon: Award, label: 'Argent' };
+    if (stays >= 2) return { name: 'Voyageur Passionné', color: 'text-orange-600', bg: 'bg-orange-50', icon: TrendingUp, label: 'Bronze' };
+    return { name: 'Voyageur Novice', color: 'text-primary', bg: 'bg-indigo-50', icon: Calendar, label: 'Bienvenue' };
+  };
+
+  const loyalty = getLoyaltyLevel(stats?.finished_stays || 0);
 
   const handleInfoSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -111,14 +125,37 @@ const Profile: React.FC = () => {
   return (
     <div className="max-w-7xl mx-auto px-4 py-16 space-y-16">
       <header className="space-y-4">
-        <div className="flex items-center gap-3">
-          <div className="p-3 bg-indigo-50 text-primary rounded-2xl border border-indigo-100">
-            <User className="h-6 w-6" />
+        <div className="flex flex-col md:flex-row md:items-center justify-between gap-6">
+          <div className="flex items-center gap-3">
+            <div className="p-3 bg-indigo-50 text-primary rounded-2xl border border-indigo-100">
+              <User className="h-6 w-6" />
+            </div>
+            <div className="space-y-1">
+              <div className="text-[10px] font-black text-primary uppercase tracking-[0.4em]">Espace Personnel</div>
+              <h1 className="text-4xl font-black text-text-main tracking-tighter">Mon Compte</h1>
+            </div>
           </div>
-          <div className="space-y-1">
-            <div className="text-[10px] font-black text-primary uppercase tracking-[0.4em]">Espace Personnel</div>
-            <h1 className="text-4xl font-black text-text-main tracking-tighter">Mon Compte</h1>
-          </div>
+
+          {/* Loyalty Badge Component */}
+          {user.role === 'client' && (
+            <motion.div 
+              initial={{ opacity: 0, x: 20 }}
+              animate={{ opacity: 1, x: 0 }}
+              className={`flex items-center gap-4 p-4 ${loyalty.bg} rounded-[2rem] border border-current/10 shadow-sm`}
+            >
+              <div className={`p-3 rounded-2xl bg-white shadow-sm ${loyalty.color}`}>
+                <loyalty.icon className="h-6 w-6" />
+              </div>
+              <div>
+                <div className="flex items-center gap-2">
+                  <span className={`text-[9px] font-black uppercase tracking-widest ${loyalty.color}`}>Statut {loyalty.label}</span>
+                  <div className="h-1 w-1 rounded-full bg-current opacity-20" />
+                  <span className="text-[9px] font-bold text-text-muted uppercase tracking-widest">{stats?.finished_stays || 0} séjours</span>
+                </div>
+                <h3 className="text-lg font-black text-text-main leading-tight">{loyalty.name}</h3>
+              </div>
+            </motion.div>
+          )}
         </div>
         <p className="text-text-muted text-sm font-medium border-l-4 border-primary/20 pl-4">
           Gérez vos informations personnelles et la sécurité de votre accès.

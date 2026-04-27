@@ -6,15 +6,12 @@ const router = express.Router();
 // Get reviews for a hotel
 router.get('/hotel/:hotelId', async (req, res) => {
   try {
-    // If it's a public request, only show visible reviews
-    const isAdmin = req.query.admin === 'true';
     const query = `
-      SELECT a.*, u.nom, u.prenom 
-      FROM avis a
-      JOIN users u ON a.user_id = u.id
-      JOIN chambres c ON a.chambre_id = c.id
-      WHERE c.hotel_id = ? ${isAdmin ? '' : 'AND a.visible = 1'}
-      ORDER BY a.created_at DESC
+      SELECT r.*, u.nom, u.prenom 
+      FROM reviews r
+      JOIN users u ON r.user_id = u.id
+      WHERE r.hotel_id = ?
+      ORDER BY r.created_at DESC
     `;
     
     const [rows]: any = await pool.execute(query, [req.params.hotelId]);
@@ -22,7 +19,8 @@ router.get('/hotel/:hotelId', async (req, res) => {
       ...r, 
       id: String(r.id), 
       user_id: String(r.user_id), 
-      chambre_id: String(r.chambre_id) 
+      hotel_id: String(r.hotel_id),
+      reservation_id: String(r.reservation_id)
     }));
     res.json(reviews);
   } catch (err: any) {
@@ -30,12 +28,12 @@ router.get('/hotel/:hotelId', async (req, res) => {
   }
 });
 
-// Toggle review visibility (Admin only)
-router.put('/:id/visibility', async (req, res) => {
+// Manager response to review
+router.put('/:id/response', async (req, res) => {
   try {
-    const { visible } = req.body;
-    await pool.execute('UPDATE avis SET visible = ? WHERE id = ?', [visible ? 1 : 0, req.params.id]);
-    res.json({ message: 'Visibilité mise à jour' });
+    const { response } = req.body;
+    await pool.execute('UPDATE reviews SET reponse_gerant = ?, updated_at = NOW() WHERE id = ?', [response, req.params.id]);
+    res.json({ message: 'Réponse enregistrée' });
   } catch (err: any) {
     res.status(500).json({ message: 'Erreur', error: err.message });
   }
@@ -44,26 +42,16 @@ router.put('/:id/visibility', async (req, res) => {
 // Post a new review
 router.post('/', async (req, res) => {
   try {
-    const { chambre_id, user_id, note, commentaire } = req.body;
+    const { chambre_id, user_id, hotel_id, reservation_id, note, commentaire } = req.body;
     
-    // Safety check: Basic validation
-    if (!chambre_id || !user_id || !note) {
+    // Safety check
+    if (!hotel_id || !user_id || !note || !reservation_id) {
       return res.status(400).json({ message: "Données manquantes" });
     }
 
-    // Check if user already reviewed this room
-    const [existing]: any = await pool.execute(
-      'SELECT id FROM avis WHERE user_id = ? AND chambre_id = ?',
-      [user_id, chambre_id]
-    );
-
-    if (existing.length > 0) {
-      return res.status(400).json({ message: "Vous avez déjà laissé un avis pour cette chambre." });
-    }
-
     const [result] = await pool.execute(
-      'INSERT INTO avis (chambre_id, user_id, note, commentaire, created_at) VALUES (?, ?, ?, ?, NOW())',
-      [chambre_id, user_id, note, commentaire || ""]
+      'INSERT INTO reviews (reservation_id, user_id, hotel_id, rating, comment, created_at) VALUES (?, ?, ?, ?, ?, NOW())',
+      [reservation_id, user_id, hotel_id, note, commentaire || ""]
     );
     
     res.status(201).json({ id: String((result as any).insertId) });

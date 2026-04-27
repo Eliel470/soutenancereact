@@ -3,16 +3,26 @@ import { ArrowRight, Star, ShieldCheck, Clock, MapPin, Search, Calendar, Heart, 
 import { Link, useNavigate } from 'react-router-dom';
 import { motion } from 'framer-motion';
 import { hotelService } from '../services/hotelService';
+import { geminiService } from '../services/geminiService';
 import { Hotel as HotelType } from '../types';
 import { getImageUrl, formatPrice } from '../lib/utils';
+import { Sparkles, Loader2, X } from 'lucide-react';
+
+import { useTitle } from '../hooks/useTitle';
 
 const Home: React.FC = () => {
+  useTitle('Accueil');
   const navigate = useNavigate();
   const [city, setCity] = useState('');
   const [checkin, setCheckin] = useState('');
   const [checkout, setCheckout] = useState('');
   const [featuredHotels, setFeaturedHotels] = useState<HotelType[]>([]);
   const [loading, setLoading] = useState(true);
+  
+  // AI Search state
+  const [isAiSearchOpen, setIsAiSearchOpen] = useState(false);
+  const [aiQuery, setAiQuery] = useState('');
+  const [isAiProcessing, setIsAiProcessing] = useState(false);
 
   useEffect(() => {
     const fetchFeatured = async () => {
@@ -38,6 +48,31 @@ const Home: React.FC = () => {
     navigate(`/hotels?${params.toString()}`);
   };
 
+  const handleAiSearch = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!aiQuery.trim()) return;
+    
+    setIsAiProcessing(true);
+    try {
+      const filters = await geminiService.parseSearchQuery(aiQuery);
+      const params = new URLSearchParams();
+      
+      if (filters.city) params.append('city', filters.city);
+      if (filters.maxPrice) params.append('maxPrice', filters.maxPrice.toString());
+      if (filters.stars) params.append('stars', filters.stars.toString());
+      if (filters.amenities?.length) params.append('amenities', filters.amenities.join(','));
+      if (filters.vibe) params.append('vibe', filters.vibe);
+      
+      // Navigate to hotels with AI filters
+      navigate(`/hotels?${params.toString()}&ai=true`);
+    } catch (err) {
+      console.error(err);
+    } finally {
+      setIsAiProcessing(false);
+      setIsAiSearchOpen(false);
+    }
+  };
+
   const quickCities = [
     { name: 'Cotonou', icon: '🏙️' },
     { name: 'Ouidah', icon: '🌊' },
@@ -48,7 +83,7 @@ const Home: React.FC = () => {
   return (
     <div className="space-y-24 pb-24">
       {/* Hero Section */}
-      <section className="relative h-[800px] flex items-center justify-center overflow-hidden bg-text-main">
+      <section className="relative h-[600px] md:h-[800px] flex items-center justify-center overflow-hidden bg-text-main">
         <div className="absolute inset-0 z-0">
           <img 
             src="https://images.unsplash.com/photo-1549294413-26f195200c16?q=80&w=1920&auto=format&fit=crop" 
@@ -69,14 +104,102 @@ const Home: React.FC = () => {
               <span className="flex h-2 w-2 rounded-full bg-primary animate-pulse" />
               <span className="text-[10px] font-black text-primary uppercase tracking-[0.3em]">L'excellence Béninoise</span>
             </div>
-            <h1 className="text-6xl md:text-8xl font-black text-white tracking-tighter leading-[0.85]">
+            <h1 className="text-5xl md:text-8xl font-black text-white tracking-tighter leading-[0.85]">
               L'évasion <br />
               <span className="text-primary italic">Inattendue.</span>
             </h1>
             <p className="text-lg text-gray-400 max-w-xl mx-auto font-medium leading-relaxed opacity-90 pt-4">
               Découvrez une collection de lieux d'exception, du Golfe de Guinée aux collines de l'Atacora.
             </p>
+            
+            <div className="pt-8">
+              <button 
+                onClick={() => setIsAiSearchOpen(true)}
+                className="group relative px-8 py-4 bg-white/10 hover:bg-white/20 backdrop-blur-xl border border-white/20 rounded-full transition-all hover:scale-105 active:scale-95"
+              >
+                <div className="flex items-center gap-3">
+                  <div className="p-2 bg-primary/20 rounded-full group-hover:rotate-12 transition-transform">
+                    <Sparkles className="h-5 w-5 text-primary" />
+                  </div>
+                  <span className="text-xs font-black text-white uppercase tracking-widest">Recherche Assistée par IA</span>
+                </div>
+              </button>
+            </div>
           </motion.div>
+
+          {/* AI Search Overlay */}
+          {isAiSearchOpen && (
+            <motion.div 
+              initial={{ opacity: 0, backdropFilter: 'blur(0px)' }}
+              animate={{ opacity: 1, backdropFilter: 'blur(20px)' }}
+              className="fixed inset-0 z-[100] flex items-center justify-center p-6 bg-text-main/80"
+            >
+              <button 
+                onClick={() => setIsAiSearchOpen(false)}
+                className="absolute top-8 right-8 p-4 text-white/40 hover:text-white transition-colors"
+              >
+                <X className="h-8 w-8" />
+              </button>
+
+              <div className="max-w-2xl w-full space-y-8">
+                <div className="text-center space-y-4">
+                  <div className="w-20 h-20 bg-primary/20 rounded-3xl mx-auto flex items-center justify-center">
+                    <Sparkles className="h-10 w-10 text-primary" />
+                  </div>
+                  <h2 className="text-4xl font-black text-white tracking-tight">Décrivez votre séjour de rêve</h2>
+                  <p className="text-gray-400 text-sm font-medium">L'IA s'occupe de trouver les correspondances parfaites pour vous.</p>
+                </div>
+
+                <form onSubmit={handleAiSearch} className="space-y-4">
+                  <div className="relative">
+                    <textarea 
+                      autoFocus
+                      placeholder="Ex: Je cherche un hôtel cosy avec vue sur mer à Grand-Popo pour une escapade romantique..."
+                      value={aiQuery}
+                      onChange={(e) => setAiQuery(e.target.value)}
+                      className="w-full h-40 px-8 py-8 bg-white/5 border border-white/10 rounded-[2.5rem] text-white text-lg font-bold placeholder:text-white/20 focus:outline-none focus:ring-4 focus:ring-primary/20 transition-all resize-none"
+                    />
+                    <div className="absolute bottom-6 right-6">
+                      <button 
+                        type="submit"
+                        disabled={isAiProcessing || !aiQuery.trim()}
+                        className="px-8 py-4 bg-primary text-white rounded-2xl font-black text-xs uppercase tracking-widest hover:bg-indigo-700 disabled:opacity-50 disabled:grayscale transition-all flex items-center gap-3"
+                      >
+                        {isAiProcessing ? (
+                          <>
+                            <Loader2 className="h-4 w-4 animate-spin" />
+                            Analyse en cours...
+                          </>
+                        ) : (
+                          <>
+                            <Search className="h-4 w-4" />
+                            Trouver pour moi
+                          </>
+                        )}
+                      </button>
+                    </div>
+                  </div>
+                </form>
+
+                <div className="flex flex-wrap justify-center gap-3">
+                  <span className="text-[10px] font-black text-white/30 uppercase tracking-widest w-full text-center mb-2">Exemples de requêtes :</span>
+                  {[
+                    "Un hôtel de luxe à Cotonou avec salle de gym",
+                    "Auberge calme et authentique à Natitingou",
+                    "Hôtel familial avec piscine près de la plage"
+                  ].map((example) => (
+                    <button 
+                      key={example}
+                      onClick={() => setAiQuery(example)}
+                      className="px-4 py-2 bg-white/5 border border-white/10 rounded-full text-[9px] font-black text-white/60 hover:text-white hover:bg-white/10 transition-all"
+                    >
+                      {example}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            </motion.div>
+          )}
 
           {/* Search Bar */}
           <motion.div 

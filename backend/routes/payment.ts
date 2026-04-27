@@ -81,27 +81,60 @@ router.post('/create-payment-intent', async (req, res) => {
 // FedaPay: Create Transaction
 router.post('/fedapay-create', async (req, res) => {
   console.log('INITIATING FEDAPAY TRANSACTION - ROUTE REACHED');
-  console.log('BODY:', JSON.stringify(req.body));
   try {
-    const { amount, userDetails, reservationData } = req.body;
+    const { amount, userDetails, reservationData, mode } = req.body;
+    
+    // Look up hotel's FedaPay account for marketplace routing
+    const [hotelRows]: any = await pool.execute(`
+      SELECT h.fedapay_account_id, h.nom
+      FROM hotels h
+      JOIN chambres c ON c.hotel_id = h.id
+      WHERE c.id = ?
+    `, [reservationData.chambre_id]);
+
+    const fedapayAccountId = hotelRows.length > 0 ? hotelRows[0].fedapay_account_id : null;
     
     const transaction = await fedaPayService.createTransaction({
       amount,
-      description: `Réservation chambre ${reservationData.chambre_id}`,
+      description: `Réservation ${hotelRows[0]?.nom || ''} - chambre ${reservationData.chambre_id}`,
+      mode,
+      account: fedapayAccountId, // Pass account ID for direct marketplace settlement
       customer: {
         firstname: userDetails.prenom,
         lastname: userDetails.nom,
         email: userDetails.email,
         phone_number: {
           number: userDetails.phone || '00000000',
-          country: 'bj'
-        }
+          country: userDetails.country || 'bj'
+        },
+        address: userDetails.address,
+        city: userDetails.city,
+        country: userDetails.country || 'bj'
       }
     });
 
     res.json(transaction);
   } catch (err: any) {
+    console.error('FedaPay Route Error:', err);
     res.status(500).json({ message: err.message });
+  }
+});
+
+router.get('/fedapay-debug', async (req, res) => {
+  try {
+    const apiKey = process.env.FEDAPAY_SECRET_KEY || '';
+    const hasKey = !!apiKey;
+    const keyPrefix = apiKey.substring(0, 8);
+    
+    res.json({
+      hasKey,
+      keyPrefix: hasKey ? `${keyPrefix}...` : 'none',
+      keyLength: apiKey.length,
+      nodeEnv: process.env.NODE_ENV,
+      message: 'FedaPay config status'
+    });
+  } catch (err: any) {
+    res.status(500).json({ error: err.message });
   }
 });
 
@@ -139,6 +172,14 @@ router.post('/confirm-payment', async (req, res) => {
       const [result] = await pool.execute(
         'INSERT INTO reservations (user_id, chambre_id, date_arrivee, date_depart, prix_total, nb_personnes, statut, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, NOW())',
         [user_id, chambre_id, date_arrivee, date_depart, prix_total, nb_personnes, 'confirmee']
+      );
+
+      const reservationId = (result as any).insertId;
+
+      // Record in paiements table
+      await pool.execute(
+        'INSERT INTO paiements (reservation_id, montant, methode, statut, transaction_id, provider, created_at) VALUES (?, ?, ?, ?, ?, ?, NOW())',
+        [reservationId, prix_total, provider === 'fedapay' ? 'mobile_money' : 'carte', 'paye', paymentIntentId, provider]
       );
 
       // --- EMAIL NOTIFICATIONS ---
@@ -195,6 +236,75 @@ router.post('/confirm-payment', async (req, res) => {
   } catch (err: any) {
     console.error('Payment Confirmation Error:', err);
     res.status(500).json({ message: 'Erreur lors de la confirmation du paiement', error: err.message });
+  }
+});
+
+// Get transactions for a manager
+router.get('/manager/:id/transactions', async (req, res) => {
+  try {
+    const [rows]: any = await pool.execute(`
+      SELECT p.*, r.date_arrivee, r.date_depart, u.nom as client_nom, u.prenom as client_prenom, h.nom as hotel_nom
+      FROM paiements p
+      JOIN reservations r ON p.reservation_id = r.id
+      JOIN chambres c ON r.chambre_id = c.id
+      JOIN hotels h ON c.hotel_id = h.id
+      JOIN users u ON r.user_id = u.id
+      WHERE h.gerant_id = ?
+      ORDER BY p.created_at DESC
+    `, [req.params.id]);
+    
+    res.json(rows);
+  } catch (err: any) {
+    res.status(500).json({ message: 'Erreur lors de la récupération des transactions', error: err.message });
+  }
+});
+
+// Refund a reservation
+router.post('/refund', async (req, res) => {
+  try {
+    const { reservationId, managerId } = req.body;
+    
+    // 1. Verify manager owns this reservation's hotel
+    const [check]: any = await pool.execute(`
+      SELECT p.id as paiement_id, p.transaction_id, p.provider, h.gerant_id, r.statut as res_statut
+      FROM paiements p
+      JOIN reservations r ON p.reservation_id = r.id
+      JOIN chambres c ON r.chambre_id = c.id
+      JOIN hotels h ON c.hotel_id = h.id
+      WHERE r.id = ?
+    `, [reservationId]);
+    
+    if (check.length === 0) {
+      return res.status(404).json({ message: 'Paiement non trouvé pour cette réservation' });
+    }
+    
+    const p = check[0];
+    if (String(p.gerant_id) !== String(managerId)) {
+      return res.status(403).json({ message: 'Non autorisé à rembourser cette réservation' });
+    }
+    
+    if (p.res_statut === 'annulee' || p.res_statut === 'rembourse') {
+       // status check
+    }
+
+    // 2. Perform refund based on provider
+    if (p.provider === 'fedapay') {
+      await fedaPayService.refundTransaction(p.transaction_id);
+    } else if (p.provider === 'stripe') {
+      const stripe = getStripe();
+      await stripe.refunds.create({ payment_intent: p.transaction_id });
+    } else {
+      return res.status(400).json({ message: 'Le remboursement pour ce fournisseur n\'est pas encore supporté automatiquement' });
+    }
+    
+    // 3. Update database
+    await pool.execute('UPDATE paiements SET statut = ? WHERE id = ?', ['rembourse', p.paiement_id]);
+    await pool.execute('UPDATE reservations SET statut = ? WHERE id = ?', ['annulee', reservationId]);
+    
+    res.json({ message: 'Remboursement effectué avec succès' });
+  } catch (err: any) {
+    console.error('Refund error:', err);
+    res.status(500).json({ message: 'Erreur lors du remboursement', error: err.message });
   }
 });
 

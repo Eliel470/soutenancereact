@@ -29,8 +29,8 @@ export const reservationService = {
     return api.get(`/reservations/manager/${managerId}`);
   },
 
-  async updateReservationStatus(id: string, status: string): Promise<void> {
-    return api.put(`/reservations/${id}/status`, { status });
+  async updateReservationStatus(id: string, status: string, rejection_reason?: string): Promise<void> {
+    return api.put(`/reservations/${id}/status`, { status, rejection_reason });
   },
 
   async getReservationById(id: string): Promise<Reservation> {
